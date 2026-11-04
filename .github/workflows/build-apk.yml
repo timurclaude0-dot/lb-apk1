@@ -1,0 +1,102 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "mobile/**"
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git unzip openjdk-17-jdk \
+            python3-pip python3-dev \
+            libffi-dev libssl-dev \
+            zlib1g-dev libncurses5-dev libtinfo5 \
+            autoconf automake libtool pkg-config \
+            zip liblzma-dev libbz2-dev libsqlite3-dev \
+            cmake ninja-build
+      - name: Install Buildozer and Cython
+        run: pip install buildozer==1.5.0 cython==0.29.36 meson meson-python ninja
+      - name: Set JAVA_HOME to 17
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> $GITHUB_ENV
+      - name: Cache buildozer packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer/android/packages
+            mobile/.buildozer/android/platform/build-*/packages
+          key: buildozer-packages-ndk27-${{ hashFiles('mobile/buildozer.spec') }}
+          restore-keys: |
+            buildozer-packages-ndk27-
+      - name: Pre-download freetype (works around savannah 502s)
+        run: |
+          set -e
+          URL="https://download-mirror.savannah.gnu.org/releases/freetype/freetype-2.14.1.tar.gz"
+          DEST_DIR="$GITHUB_WORKSPACE/mobile/.buildozer/android/platform/build-arm64-v8a/packages/freetype"
+          DEST_FILE="$DEST_DIR/freetype-2.14.1.tar.gz"
+          MARK_FILE="$DEST_DIR/.mark-freetype-2.14.1.tar.gz"
+          mkdir -p "$DEST_DIR"
+          if [ -s "$DEST_FILE" ] && [ -f "$MARK_FILE" ]; then
+            echo "freetype already present (from cache), skipping download."
+            exit 0
+          fi
+          for i in $(seq 1 10); do
+            echo "Attempt $i: downloading freetype..."
+            if curl -fL --retry 3 --retry-delay 5 -o "$DEST_FILE" "$URL"; then
+              echo "Downloaded successfully."
+              touch "$MARK_FILE"
+              break
+            fi
+            echo "Failed, waiting before retry..."
+            rm -f "$DEST_FILE"
+            sleep 20
+          done
+          if [ ! -s "$DEST_FILE" ]; then
+            echo "Could not download freetype after multiple attempts, continuing anyway (buildozer will try itself)."
+          fi
+      - name: Build APK
+        env:
+          PIP_NO_BINARY: fonttools
+        uses: nick-fields/retry@v3
+        with:
+          # OpenCV compiles for ~20-40 min; 45 min was killing the first attempt
+          # mid-build, and the retry then skipped the half-built OpenCV.
+          timeout_minutes: 120
+          max_attempts: 3
+          retry_wait_seconds: 90
+          command: |
+            cd mobile
+            # If a previous (killed) attempt left a half-built OpenCV, wipe it
+            # so p4a rebuilds it instead of "already built, skipping".
+            OCV="$PWD/.buildozer/android/platform/build-arm64-v8a/build/other_builds/opencv"
+            if [ -d "$OCV" ] && [ -z "$(find "$OCV" -name 'cv2*.so' 2>/dev/null | head -n 1)" ]; then
+              echo "Incomplete OpenCV build detected, removing it."
+              rm -rf "$OCV"
+            fi
+            yes | buildozer -v android debug
+      - name: Verify cv2 is packaged
+        run: |
+          if ! find mobile/.buildozer/android/platform/build-arm64-v8a \
+               \( -path '*python-installs*' -o -path '*dists*' \) -name 'cv2*' \
+               | grep -q .; then
+            echo "::error::cv2 was NOT packaged into the APK (OpenCV build incomplete)"
+            exit 1
+          fi
+          echo "cv2 found in build output."
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: lookback-apk
+          path: mobile/bin/*.apk
+          retention-days: 1
+          compression-level: 0
