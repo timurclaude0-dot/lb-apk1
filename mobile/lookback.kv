@@ -1,0 +1,2157 @@
+#:kivy 2.3.0
+#:import animate_press main.animate_press
+#:import animate_release main.animate_release
+#:import haptic_feedback main.haptic_feedback
+#:import Window kivy.core.window.Window
+
+# =============================================================================
+# LookBack
+# © 2026 Тимур Каленик (Timur Kalenik Corporation) <timurkalenik950@gmail.com>
+# Автор: Тимур Каленик. Усі права захищено.
+#
+# Проєкт створено для конкурсу МАН. Вихідний код відкрито для ознайомлення
+# та оцінювання журі. Копіювання, поширення, зміна та використання коду
+# (повністю або частково) без письмової згоди автора та без зазначення
+# авторства заборонені. Повні умови — у файлі LICENSE.
+# =============================================================================
+
+# усі тексти беру через app.t(...), а не через "ua" / "en" в самому кв
+# вираз "app.language and app.t(...)" потрібен, щоб кв перечитував текст
+# при зміні мови (app.language він відстежує, а сам app.t ні), *щоб не забути*
+
+
+# =============================================================================
+# базові штуки: підписи, картка, прогрес, повзунки
+# =============================================================================
+
+<RoundedLabel@Label>:
+    color: app.palette["text"]
+    font_size: "16sp"
+
+<SubtleLabel@Label>:
+    color: app.palette["text_muted"]
+    font_size: "13sp"
+
+<Card@BoxLayout>:
+    # скруглена картка, в ній групую блоки екрана
+    # висоту тут не ставлю, її кожна картка ставить сама, бо якщо в базі
+    # висота прив'язана до minimum_height, то константа в екземплярі
+    # перебивалась би при кожній зміні дітей
+    orientation: "vertical"
+    size_hint_y: None
+    padding: [dp(14), dp(12)]
+    spacing: dp(8)
+    canvas.before:
+        Color:
+            rgba: app.palette["surface"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(18)]
+
+<ProgressPill@Widget>:
+    # капсула-індикатор прогресу аналізу (0..100), як заряд у статус-барі
+    # порожня доріжка - колір surface_alt з палітри, заливка зелена
+    # зелений фіксований, не з палітри, щоб однаково читався на обох темах
+    progress: 0
+    size_hint_y: None
+    height: dp(14)
+    canvas.before:
+        Color:
+            rgba: app.palette["surface_alt"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+        Color:
+            rgba: (0.20, 0.78, 0.38, 1)
+        RoundedRectangle:
+            pos: self.pos
+            # ширина заливки завжди пропорційна прогресу, без штучного дна
+            size: [self.width * min(max(self.progress, 0), 100) / 100.0, self.height]
+            # радіус беру від реальної ширини заливки, бо на малих відсотках
+            # кути не влазять і ківі малює криво, щоб не забути
+            radius: [min(self.height / 2, self.width * min(max(self.progress, 0), 100) / 100.0 / 2)]
+
+<VibrationSlider>:
+    size_hint_y: None
+    height: dp(30)
+    canvas:
+        # доріжка по всій ширині, мінус відступи під радіус кружка з обох боків
+        Color:
+            rgba: app.palette["locked"]
+        RoundedRectangle:
+            pos: (self.x + self.thumb_radius, self.center_y - self.track_height / 2)
+            size: (max(self.width - 2 * self.thumb_radius, 0), self.track_height)
+            radius: [self.track_height / 2]
+        # синя заливка зліва від кружка, це пройдена частина
+        Color:
+            rgba: app.palette["accent"]
+        RoundedRectangle:
+            pos: (self.x + self.thumb_radius, self.center_y - self.track_height / 2)
+            size: (max(self.thumb_x - (self.x + self.thumb_radius), 0), self.track_height)
+            radius: [self.track_height / 2]
+        # сам кружок, заливка кольором поверхні: в темній темі кружок темний
+        # з синім обідком, а в світлій білий з синім обідком
+        Color:
+            rgba: app.palette["surface"]
+        Ellipse:
+            pos: (self.thumb_x - self.thumb_radius, self.center_y - self.thumb_radius)
+            size: (self.thumb_radius * 2, self.thumb_radius * 2)
+        Color:
+            rgba: app.palette["accent"]
+        Line:
+            circle: (self.thumb_x, self.center_y, self.thumb_radius - dp(1))
+            width: dp(1.8)
+
+<DetailLevelSlider>:
+    # повзунок рівнів "Детально", 4 позиції
+    # все основне малюється правилом VibrationSlider (воно діє і на дочірній клас),
+    # тут додаю тільки точки-зупинки під доріжкою
+    # вільні рівні сині, заблоковані (Високий, Максимальний) приглушені
+    height: dp(36)
+    canvas.before:
+        Color:
+            rgba: app.palette["accent"] if self.allowed_count > 0 else app.palette["locked"]
+        Ellipse:
+            pos: (self.x + self.thumb_radius - dp(4), self.center_y - dp(4))
+            size: (dp(8), dp(8))
+        Color:
+            rgba: app.palette["accent"] if self.allowed_count > 1 else app.palette["locked"]
+        Ellipse:
+            pos: (self.x + self.thumb_radius + (self.width - 2 * self.thumb_radius) / 3 - dp(4), self.center_y - dp(4))
+            size: (dp(8), dp(8))
+        Color:
+            rgba: app.palette["accent"] if self.allowed_count > 2 else app.palette["locked"]
+        Ellipse:
+            pos: (self.x + self.thumb_radius + (self.width - 2 * self.thumb_radius) * 2 / 3 - dp(4), self.center_y - dp(4))
+            size: (dp(8), dp(8))
+        Color:
+            rgba: app.palette["accent"] if self.allowed_count > 3 else app.palette["locked"]
+        Ellipse:
+            pos: (self.x + self.width - self.thumb_radius - dp(4), self.center_y - dp(4))
+            size: (dp(8), dp(8))
+
+<ToggleSwitch>:
+    # свій перемикач замість стандартного Switch з ківі (той "ON" з атласу
+    # не перефарбувати і він виглядав чужим)
+    # кружок їздить по knob_pos (0..1), його анімує ToggleSwitch.on_active в main
+    size_hint: (None, None)
+    size: (dp(52), dp(30))
+    canvas:
+        Color:
+            rgba: app.palette["accent"] if self.active else app.palette["surface_alt"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+        Color:
+            rgba: (1, 1, 1, 1)
+        Ellipse:
+            pos: (self.x + dp(3) + (self.width - self.height) * self.knob_pos, self.y + dp(3))
+            size: (self.height - dp(6), self.height - dp(6))
+
+<LockIcon@Widget>:
+    # маленький замочок, малюю сам, бо символ замка в шрифті може бути тофу
+    # дужка це контур скругленого прямокутника, а корпус зверху перекриває її низ
+    size_hint: (None, None)
+    size: (dp(14), dp(16))
+    canvas:
+        Color:
+            rgba: app.palette["text_muted"]
+        Line:
+            rounded_rectangle: [self.x + dp(3), self.y + dp(5), dp(8), dp(10), dp(4)]
+            width: dp(1.4)
+        RoundedRectangle:
+            pos: self.pos
+            size: (dp(14), dp(9))
+            radius: [dp(3)]
+
+
+# =============================================================================
+# кнопки
+# =============================================================================
+
+<AccentButton@Button>:
+    scale: 1.0
+    danger: False
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    # сіра (неактивна) кнопка має приглушений текст
+    color: app.palette["text_muted"] if self.inactive else (1, 1, 1, 1)
+    font_size: "16sp"
+    bold: True
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        # зсув по x для трясіння (shake_x крутить main.py)
+        Translate:
+            x: self.shake_x
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["danger"] if self.danger else (app.palette["surface_alt"] if self.inactive else (app.palette["accent"] if self.state == "normal" else app.palette["accent_pressed"]))
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        # обводка навколо кнопки, коли highlight
+        # pulse їздить від 0 до 1 і назад, тому обводка то стискається, то роздувається
+        Color:
+            rgba: (app.palette["ring"][0], app.palette["ring"][1], app.palette["ring"][2], (0.55 + 0.45 * self.pulse) if self.highlight else 0)
+        Line:
+            rounded_rectangle: [self.x - dp(3) - dp(3) * self.pulse, self.y - dp(3) - dp(3) * self.pulse, self.width + dp(6) + dp(6) * self.pulse, self.height + dp(6) + dp(6) * self.pulse, dp(19) + dp(3) * self.pulse]
+            width: dp(2)
+    canvas.after:
+        PopMatrix
+
+<GhostButton@Button>:
+    scale: 1.0
+    accent_color: app.palette["surface_alt"]
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    color: app.palette["text_muted"]
+    font_size: "14sp"
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: self.accent_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+    canvas.after:
+        PopMatrix
+
+<SegmentButton>:
+    # одна половинка перемикача "Швидкий | Детально"
+    # фону тут нема, синю підсвітку малює і рухає сам ModeSwitch
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    color: (1, 1, 1, 1) if self.is_selected else app.palette["text_muted"]
+    font_size: "14sp"
+    bold: self.is_selected
+    on_press: haptic_feedback()
+
+<ModeSwitch>:
+    orientation: "horizontal"
+    padding: dp(3)
+    spacing: 0
+    canvas.before:
+        Color:
+            rgba: app.palette["field"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        # рухома підсвітка, їздить між двома половинками
+        # highlight_pos 0 це ліва половина, 1 це права, highlight_alpha 0 це нічого не обрано
+        Color:
+            rgba: (app.palette["accent"][0], app.palette["accent"][1], app.palette["accent"][2], self.highlight_alpha)
+        RoundedRectangle:
+            pos: (self.x + dp(3) + (self.width - dp(6)) / 2 * self.highlight_pos, self.y + dp(3))
+            size: ((self.width - dp(6)) / 2, self.height - dp(6))
+            radius: [dp(11)]
+
+    SegmentButton:
+        # назва і дрібний підпис під нею (markup, щоб другий рядок був меншим)
+        markup: True
+        halign: "center"
+        text: (app.t("mode_fast") + "\n[size=11sp]" + app.t("mode_fast_hint") + "[/size]") if app.language else ""
+        is_selected: root.selected_mode == "fast"
+        on_release: root.pick("fast")
+
+    SegmentButton:
+        markup: True
+        halign: "center"
+        text: (app.t("mode_detail") + "\n[size=11sp]" + app.t("mode_detail_hint") + "[/size]") if app.language else ""
+        is_selected: root.selected_mode == "detail"
+        on_release: root.pick("detail")
+
+<MaroonButton>:
+    # бордова кнопка "Налаштування" з поточним рівнем справа, як на десктопі
+    orientation: "horizontal"
+    padding: [dp(14), 0]
+    spacing: dp(10)
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["maroon_pressed"] if self.state == "down" else app.palette["maroon"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+    canvas.after:
+        PopMatrix
+
+    Widget:
+        # іконка "регулятори": дві лінії з кружками
+        size_hint: (None, None)
+        size: (dp(18), dp(18))
+        pos_hint: {"center_y": 0.5}
+        canvas:
+            Color:
+                rgba: (1, 1, 1, 0.65)
+            Line:
+                points: [self.x, self.y + dp(5), self.right, self.y + dp(5)]
+                width: dp(1.5)
+                cap: "round"
+            Line:
+                points: [self.x, self.y + dp(13), self.right, self.y + dp(13)]
+                width: dp(1.5)
+                cap: "round"
+            Color:
+                rgba: (1, 1, 1, 1)
+            Ellipse:
+                pos: (self.x + dp(10), self.y + dp(2))
+                size: (dp(6), dp(6))
+            Ellipse:
+                pos: (self.x + dp(2), self.y + dp(10))
+                size: (dp(6), dp(6))
+
+    Label:
+        text: root.title_text
+        bold: True
+        font_size: "14sp"
+        color: (1, 1, 1, 1)
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+
+    Label:
+        text: root.summary_text
+        font_size: "12sp"
+        color: app.palette["on_maroon"]
+        size_hint_x: None
+        width: self.texture_size[0] + dp(4)
+        halign: "right"
+        valign: "middle"
+
+<MenuIconButton>:
+    # кнопка меню зліва зверху, три лінії малюю на канвасі (без шрифту)
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    text: ""
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["surface_alt"] if self.state == "down" else app.palette["surface"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: app.palette["text"]
+        Line:
+            points: [self.center_x - dp(9), self.center_y + dp(6), self.center_x + dp(9), self.center_y + dp(6)]
+            width: dp(1.8)
+            cap: "round"
+        Line:
+            points: [self.center_x - dp(9), self.center_y, self.center_x + dp(9), self.center_y]
+            width: dp(1.8)
+            cap: "round"
+        Line:
+            points: [self.center_x - dp(9), self.center_y - dp(6), self.center_x + dp(9), self.center_y - dp(6)]
+            width: dp(1.8)
+            cap: "round"
+    canvas.after:
+        PopMatrix
+
+<TrashIconButton>:
+    # кнопка "Очистити все" у вигляді кошика, теж без шрифту
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    # дрібний підпис знизу, щоб не плутати з "Видалити всі дані" в меню
+    text: app.language and app.t("clear_short")
+    font_size: "9sp"
+    color: app.palette["text_muted"]
+    halign: "center"
+    valign: "bottom"
+    text_size: self.width, self.height
+    padding_y: dp(5)
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["surface_alt"] if self.state == "down" else app.palette["surface"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        # зсуваю іконку вгору, щоб унизу влізло слово (після іконки зсув прибираю)
+        Translate:
+            y: dp(7)
+        Color:
+            rgba: app.palette["text_muted"]
+        # кришка і ручка
+        Line:
+            points: [self.center_x - dp(8), self.center_y + dp(6), self.center_x + dp(8), self.center_y + dp(6)]
+            width: dp(1.7)
+            cap: "round"
+        Line:
+            points: [self.center_x - dp(3), self.center_y + dp(6), self.center_x - dp(3), self.center_y + dp(9), self.center_x + dp(3), self.center_y + dp(9), self.center_x + dp(3), self.center_y + dp(6)]
+            width: dp(1.5)
+            joint: "round"
+        # корпус і дві риски всередині
+        Line:
+            rounded_rectangle: [self.center_x - dp(6), self.center_y - dp(9), dp(12), dp(15), dp(3)]
+            width: dp(1.6)
+        Line:
+            points: [self.center_x - dp(2), self.center_y - dp(5), self.center_x - dp(2), self.center_y + dp(2)]
+            width: dp(1.4)
+            cap: "round"
+        Line:
+            points: [self.center_x + dp(2), self.center_y - dp(5), self.center_x + dp(2), self.center_y + dp(2)]
+            width: dp(1.4)
+            cap: "round"
+        # вертаю зсув назад, щоб підпис стояв внизу
+        Translate:
+            y: -dp(7)
+    canvas.after:
+        PopMatrix
+
+<MenuItemButton>:
+    # рядок меню зі стрілочкою справа
+    # текст зліва, а відступ роблю через text_size (вужчий за кнопку)
+    scale: 1.0
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    color: app.palette["text"]
+    font_size: "15sp"
+    halign: "left"
+    valign: "middle"
+    text_size: (self.width - dp(40), self.height)
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["surface_alt"] if self.state == "down" else app.palette["card"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: app.palette["text_muted"]
+        Line:
+            points: [self.right - dp(24), self.center_y + dp(5), self.right - dp(19), self.center_y, self.right - dp(24), self.center_y - dp(5)]
+            width: dp(1.6)
+            cap: "round"
+            joint: "round"
+    canvas.after:
+        PopMatrix
+
+<ReportItemButton>:
+    # компактний чіп тільки з часом (типу 00:00:09), довгих текстів у списку нема
+    # повний опис від ші в панелі справа (description_label), не забути
+    orientation: "horizontal"
+    padding: [dp(4), dp(0)]
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["accent"] if self.is_selected else app.palette["surface"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+    canvas.after:
+        PopMatrix
+
+    Label:
+        text: root.time_text
+        color: (1, 1, 1, 1) if root.is_selected else app.palette["text"]
+        font_size: "14sp"
+        bold: True
+        halign: "center"
+        valign: "middle"
+        text_size: self.width, None
+
+<ThemeChipButton>:
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    color: (1, 1, 1, 1) if self.is_selected else app.palette["text_muted"]
+    font_size: "13sp"
+    bold: self.is_selected
+    padding: [dp(10), 0]
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["accent"] if self.is_selected else app.palette["surface_alt"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+    canvas.after:
+        PopMatrix
+
+<CloseButton>:
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    text: ""
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: 0, 0, 0, 0.55
+        Ellipse:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: 1, 1, 1, 1
+        Line:
+            points: [self.x + dp(13), self.y + dp(13), self.x + self.width - dp(13), self.y + self.height - dp(13)]
+            width: dp(1.6)
+            cap: "round"
+        Line:
+            points: [self.x + dp(13), self.y + self.height - dp(13), self.x + self.width - dp(13), self.y + dp(13)]
+            width: dp(1.6)
+            cap: "round"
+    canvas.after:
+        PopMatrix
+
+<InfoButton>:
+    background_normal: ""
+    background_down: ""
+    background_color: 0, 0, 0, 0
+    text: ""
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            # беру сірий колір з палітри, він вже підходить під обидві теми
+            rgba: app.palette["text_muted"]
+        Line:
+            circle: (self.center_x, self.center_y, self.width / 2 - dp(1.5))
+            width: dp(1.6)
+        Line:
+            points: [self.center_x, self.y + self.height * 0.28, self.center_x, self.y + self.height * 0.62]
+            width: dp(1.8)
+            cap: "round"
+        Ellipse:
+            pos: (self.center_x - dp(1.6), self.y + self.height * 0.68)
+            size: (dp(3.2), dp(3.2))
+    canvas.after:
+        PopMatrix
+
+
+# =============================================================================
+# екран привітання (показується один раз)
+# =============================================================================
+
+<WelcomeScreen>:
+    BoxLayout:
+        orientation: "vertical"
+        padding: [max(dp(24), (self.width - dp(520)) / 2) + app.safe_left, dp(24) + app.safe_top, max(dp(24), (self.width - dp(520)) / 2) + app.safe_right, dp(24) + app.safe_bottom]
+        spacing: dp(16)
+        canvas.before:
+            Color:
+                rgba: app.palette["bg"]
+            Rectangle:
+                pos: self.pos
+                size: self.size
+
+        Widget:
+            size_hint_y: 0.2
+
+        Widget:
+            # логотип: синій квадрат з кільцем і точкою, малюю на канвасі
+            id: logo
+            size_hint: (None, None)
+            size: (dp(88), dp(88))
+            pos_hint: {"center_x": 0.5}
+            canvas:
+                Color:
+                    rgba: app.palette["accent"]
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(26)]
+                Color:
+                    rgba: (1, 1, 1, 1)
+                Line:
+                    circle: (self.center_x, self.center_y, dp(23))
+                    width: dp(3)
+                Ellipse:
+                    pos: (self.center_x - dp(8), self.center_y - dp(8))
+                    size: (dp(16), dp(16))
+
+        RoundedLabel:
+            id: welcome_title
+            text: app.language and app.t("welcome_title")
+            font_size: "26sp"
+            bold: True
+            size_hint_y: None
+            height: self.texture_size[1]
+            text_size: self.width, None
+            halign: "center"
+
+        SubtleLabel:
+            id: welcome_subtitle
+            text: app.language and app.t("welcome_subtitle")
+            font_size: "15sp"
+            size_hint_y: None
+            height: self.texture_size[1]
+            text_size: self.width, None
+            halign: "center"
+
+        Card:
+            id: steps_card
+            height: self.minimum_height
+            spacing: dp(6)
+
+            BoxLayout:
+                size_hint_y: None
+                height: dp(44)
+                spacing: dp(12)
+                Label:
+                    text: "1"
+                    bold: True
+                    color: (1, 1, 1, 1)
+                    size_hint: (None, None)
+                    size: (dp(30), dp(30))
+                    pos_hint: {"center_y": 0.5}
+                    canvas.before:
+                        Color:
+                            rgba: app.palette["accent"]
+                        Ellipse:
+                            pos: self.pos
+                            size: self.size
+                RoundedLabel:
+                    text: app.language and app.t("welcome_step_1")
+                    font_size: "15sp"
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
+
+            BoxLayout:
+                size_hint_y: None
+                height: dp(44)
+                spacing: dp(12)
+                Label:
+                    text: "2"
+                    bold: True
+                    color: (1, 1, 1, 1)
+                    size_hint: (None, None)
+                    size: (dp(30), dp(30))
+                    pos_hint: {"center_y": 0.5}
+                    canvas.before:
+                        Color:
+                            rgba: app.palette["accent"]
+                        Ellipse:
+                            pos: self.pos
+                            size: self.size
+                RoundedLabel:
+                    text: app.language and app.t("welcome_step_2")
+                    font_size: "15sp"
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
+
+            BoxLayout:
+                size_hint_y: None
+                height: dp(44)
+                spacing: dp(12)
+                Label:
+                    text: "3"
+                    bold: True
+                    color: (1, 1, 1, 1)
+                    size_hint: (None, None)
+                    size: (dp(30), dp(30))
+                    pos_hint: {"center_y": 0.5}
+                    canvas.before:
+                        Color:
+                            rgba: app.palette["accent"]
+                        Ellipse:
+                            pos: self.pos
+                            size: self.size
+                RoundedLabel:
+                    text: app.language and app.t("welcome_step_3")
+                    font_size: "15sp"
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.size
+
+        SubtleLabel:
+            id: welcome_note
+            text: app.language and app.t("welcome_note")
+            font_size: "13sp"
+            size_hint_y: None
+            height: self.texture_size[1]
+            text_size: self.width, None
+            halign: "center"
+
+        Widget:
+            size_hint_y: 1
+
+        AccentButton:
+            id: welcome_btn
+            text: app.language and app.t("welcome_start")
+            size_hint_y: None
+            height: dp(54)
+            on_release: app.finish_welcome()
+
+
+# =============================================================================
+# екран власного ключа (з меню), раніше це був екран першого запуску
+# =============================================================================
+
+<SetupScreen>:
+    BoxLayout:
+        orientation: "vertical"
+        padding: [max(dp(24), (self.width - dp(520)) / 2) + app.safe_left, dp(16) + app.safe_top, max(dp(24), (self.width - dp(520)) / 2) + app.safe_right, dp(24) + app.safe_bottom]
+        spacing: dp(14)
+        canvas.before:
+            Color:
+                rgba: app.palette["bg"]
+            Rectangle:
+                pos: self.pos
+                size: self.size
+
+        BoxLayout:
+            # верхній ряд з кнопкою "Назад"
+            # якщо ключа нема зовсім, повертатись нікуди, тоді вона схована
+            size_hint_y: None
+            height: dp(40)
+
+            GhostButton:
+                text: app.language and app.t("back")
+                size_hint_x: None
+                width: dp(90)
+                opacity: 1 if root.can_go_back else 0
+                disabled: not root.can_go_back
+                on_release: root.go_back()
+
+            Widget:
+
+        Widget:
+            size_hint_y: 0.4
+
+        RoundedLabel:
+            text: app.language and app.t("own_key_title")
+            font_size: "24sp"
+            bold: True
+            size_hint_y: None
+            height: self.texture_size[1]
+            text_size: self.width, None
+            halign: "center"
+
+        SubtleLabel:
+            text: app.language and app.t("own_key_subtitle")
+            size_hint_y: None
+            height: self.texture_size[1]
+            text_size: self.width, None
+            halign: "center"
+
+        Widget:
+            size_hint_y: None
+            height: dp(8)
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(54)
+            padding: [0, 0, dp(8), 0]
+            spacing: dp(6)
+            canvas.before:
+                Color:
+                    rgba: app.palette["surface"]
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(14)]
+
+            TextInput:
+                id: api_key_input
+                hint_text: app.language and app.t("api_key_placeholder")
+                multiline: False
+                password: True
+                background_normal: ""
+                background_active: ""
+                background_color: 0, 0, 0, 0
+                foreground_color: app.palette["text"]
+                hint_text_color: app.palette["text_muted"]
+                cursor_color: app.palette["text"]
+                padding: [dp(16), dp(16), dp(8), dp(16)]
+
+            GhostButton:
+                id: eye_btn
+                text: app.language and app.t("show")
+                font_size: "12sp"
+                size_hint: (None, None)
+                size: (dp(72), dp(38))
+                pos_hint: {"center_y": 0.5}
+                on_release: root.toggle_password()
+
+        GhostButton:
+            text: app.language and app.t("api_key_no_key_hint")
+            accent_color: (0, 0, 0, 0)
+            size_hint_y: None
+            height: dp(40)
+            on_release: root.open_instructions()
+
+        RoundedLabel:
+            text: root.error_text
+            color: app.palette["danger"]
+            font_size: "13sp"
+            size_hint_y: None
+            height: dp(24)
+
+        AccentButton:
+            id: submit_btn
+            text: app.language and app.t("api_key_submit")
+            size_hint_y: None
+            height: dp(54)
+            on_release: root.submit_key()
+
+        Widget:
+            size_hint_y: 1
+
+
+# =============================================================================
+# головний екран
+# =============================================================================
+
+<MainScreen>:
+    BoxLayout:
+        orientation: "vertical"
+        padding: [max(dp(14), (self.width - dp(720)) / 2) + app.safe_left, dp(26) + app.safe_top, max(dp(14), (self.width - dp(720)) / 2) + app.safe_right, dp(8) + app.safe_bottom]
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: app.palette["bg"]
+            Rectangle:
+                pos: self.pos
+                size: self.size
+
+        BoxLayout:
+            # шапка: меню зліва (як на десктопі), назва по центру, кошик справа
+            id: header_row
+            size_hint_y: None
+            height: dp(46)
+            spacing: dp(10)
+
+            MenuIconButton:
+                size_hint: (None, None)
+                size: (dp(46), dp(46))
+                on_release: app.open_settings()
+
+            Label:
+                text: "LookBack"
+                bold: True
+                font_size: "18sp"
+                color: app.palette["text"]
+
+            TrashIconButton:
+                size_hint: (None, None)
+                size: (dp(46), dp(46))
+                on_release: root.clear_all()
+
+        Card:
+            id: file_card
+            orientation: "horizontal"
+            height: dp(66)
+            spacing: dp(12)
+
+            AccentButton:
+                id: choose_gallery_btn
+                # пробіли спереду посувають текст вправо, щоб вмістилась іконка камери
+                text: "        " + root.gallery_btn_text
+                # обводка пульсує, поки відео не обрано і аналіз не йде
+                highlight: not root.has_video and not root.is_running
+                font_size: "14sp"
+                size_hint_x: None
+                width: dp(160)
+                on_release: root.choose_video_from_gallery()
+                canvas:
+                    # іконка камери: корпус і об'єктив, малюю сам, бо смайлик у шрифті може бути тофу
+                    Color:
+                        rgba: (1, 1, 1, 1)
+                    Line:
+                        rounded_rectangle: [self.x + dp(14), self.center_y - dp(6), dp(13), dp(12), dp(3)]
+                        width: dp(1.5)
+                    Line:
+                        points: [self.x + dp(28), self.center_y - dp(1.5), self.x + dp(33), self.center_y - dp(5), self.x + dp(33), self.center_y + dp(5), self.x + dp(28), self.center_y + dp(1.5)]
+                        width: dp(1.5)
+                        close: True
+                        joint: "round"
+
+            RoundedLabel:
+                id: file_label
+                # поки відео нема, надпис жовтий, більший і жирний, щоб було видно з чого почати
+                color: app.palette["text_muted"] if root.has_video else app.palette["warning"]
+                font_size: "13sp" if root.has_video else "15sp"
+                bold: not root.has_video
+                text_size: self.width, None
+                halign: "left"
+                valign: "middle"
+                # ім'я файлу скорочую зліва, а підказку лишаю повною (вона переноситься)
+                shorten: root.has_video
+                shorten_from: "left"
+
+            Widget:
+                # зелена галочка в колі, виринає коли відео обрано
+                # check_reveal їде від 0 до 1 (його крутить main.py)
+                # зелений фіксований, як у смужки прогресу, щоб однаково читався на обох темах
+                size_hint: (None, None)
+                size: (dp(22) * root.check_reveal, dp(22))
+                pos_hint: {"center_y": 0.5}
+                opacity: root.check_reveal
+                canvas:
+                    Color:
+                        rgba: (0.20, 0.78, 0.38, 1)
+                    Ellipse:
+                        pos: self.pos
+                        size: self.size
+                    Color:
+                        rgba: (1, 1, 1, 1)
+                    Line:
+                        points: [self.x + self.width * 0.27, self.y + self.height * 0.50, self.x + self.width * 0.44, self.y + self.height * 0.32, self.x + self.width * 0.76, self.y + self.height * 0.68]
+                        width: dp(1.8)
+                        cap: "round"
+                        joint: "round"
+
+        Card:
+            id: query_card
+            height: self.minimum_height
+
+            BoxLayout:
+                size_hint_y: None
+                height: dp(20)
+
+                RoundedLabel:
+                    text: app.language and app.t("search_prompt_label")
+                    font_size: "13sp"
+                    halign: "left"
+                    text_size: self.width, None
+
+                SubtleLabel:
+                    id: word_count_label
+                    size_hint_x: None
+                    width: dp(64)
+                    font_size: "12sp"
+                    halign: "right"
+                    text_size: self.width, None
+
+            BoxLayout:
+                # рамка поля вводу малюється тут, а сам TextInput прозорий
+                size_hint_y: None
+                height: dp(58)
+                canvas.before:
+                    Color:
+                        rgba: app.palette["field"]
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [dp(12)]
+
+                TextInput:
+                    id: prompt_input
+                    # сіра підказка з прикладом, зникає як тільки починаю писати
+                    hint_text: app.language and app.t("prompt_hint")
+                    hint_text_color: app.palette["text_muted"]
+                    background_normal: ""
+                    background_active: ""
+                    background_color: 0, 0, 0, 0
+                    foreground_color: app.palette["text"]
+                    cursor_color: app.palette["text"]
+                    font_size: "15sp"
+                    padding: [dp(12), dp(10)]
+                    on_text: root.update_word_count(self.text)
+                    input_filter: root.prompt_filter
+
+        AccentButton:
+            id: start_btn
+            text: (app.t("stop_analysis") if root.is_running else app.t("start_analysis")) if app.language else ""
+            danger: root.is_running
+            # без відео кнопка сіра, але тап працює (тоді трясеться "Обрати відео")
+            inactive: not root.has_video and not root.is_running
+            size_hint_y: None
+            height: dp(52)
+            on_release: root.start_or_stop()
+
+        Card:
+            id: type_card
+            height: self.minimum_height
+            spacing: 0
+
+            BoxLayout:
+                size_hint_y: None
+                height: dp(38)
+                padding: [0, 0, 0, dp(6)]
+                spacing: dp(8)
+
+                RoundedLabel:
+                    text: app.language and app.t("choose_model_label")
+                    font_size: "13sp"
+                    color: app.palette["text_muted"]
+                    size_hint_x: None
+                    width: self.texture_size[0]
+
+                InfoButton:
+                    size_hint: (None, None)
+                    size: (dp(26), dp(26))
+                    pos_hint: {"center_y": 0.5}
+                    on_release: root.open_mode_info()
+
+                Widget:
+
+            ModeSwitch:
+                size_hint_y: None
+                height: dp(54)
+                selected_mode: root.selected_mode
+                on_pick: root.select_mode(args[1])
+
+            BoxLayout:
+                # контейнер бордової кнопки, висота і прозорість їдуть разом з detail_reveal (0..1)
+                # тому кнопка плавно виростає, а все що нижче не смикається
+                orientation: "vertical"
+                size_hint_y: None
+                height: dp(54) * root.detail_reveal
+                opacity: root.detail_reveal
+                disabled: root.detail_reveal < 0.5
+                padding: [0, dp(8) * root.detail_reveal, 0, 0]
+
+                MaroonButton:
+                    title_text: app.language and app.t("detail_settings_button")
+                    summary_text: root.detail_summary_text
+                    on_release: root.open_detail_settings()
+
+        BoxLayout:
+            # статус на всю ширину, довгий текст нарізки тут вміщається у два рядки
+            # прогрес-бар під ним з'являється тільки коли йде аналіз
+            id: status_box
+            orientation: "vertical"
+            size_hint_y: None
+            height: self.minimum_height
+            spacing: dp(6) if root.analysis_progress > 0 else 0
+
+            SubtleLabel:
+                id: status_label
+                font_size: "13sp"
+                color: app.palette["warning"] if root.status_is_warning else app.palette["text_muted"]
+                halign: "left"
+                valign: "top"
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1] if self.text else 0
+
+            BoxLayout:
+                id: progress_row
+                size_hint_y: None
+                height: dp(14) if root.analysis_progress > 0 else 0
+                opacity: 1 if root.analysis_progress > 0 else 0
+                spacing: dp(10)
+
+                ProgressPill:
+                    id: analysis_progress_pill
+                    # беру displayed_progress, а не analysis_progress напряму
+                    # його плавно анімує ф-ція в мейні (on_analysis_progress),
+                    # тому смужка перетікає між чекпоінтами, а не стрибає
+                    progress: root.displayed_progress
+                    height: dp(10)
+                    # в горизонтальному боксі діти з фіксованою висотою липнуть донизу,
+                    # тому центрую по вертикалі через center_y
+                    pos_hint: {"center_y": 0.5}
+
+                SubtleLabel:
+                    id: analysis_progress_percent
+                    text: f"{round(root.displayed_progress)}%" if root.analysis_progress > 0 else ""
+                    bold: True
+                    color: app.palette["text"]
+                    font_size: "12sp"
+                    size_hint_x: None
+                    width: dp(40)
+                    halign: "right"
+                    valign: "middle"
+                    text_size: self.width, self.height
+
+        BoxLayout:
+            # нижній ряд зі списком моментів і скріншотом, на нього ставлю підказку
+            id: report_area
+            spacing: dp(10)
+            orientation: "horizontal"
+
+            ScrollView:
+                size_hint_x: 0.36
+                do_scroll_x: False
+                BoxLayout:
+                    id: report_list
+                    orientation: "vertical"
+                    spacing: dp(8)
+                    size_hint_y: None
+                    height: self.minimum_height
+                    padding: [0, 0, dp(4), 0]
+
+            BoxLayout:
+                orientation: "vertical"
+                spacing: dp(8)
+
+                RoundedLabel:
+                    id: description_label
+                    size_hint_y: None
+                    height: self.texture_size[1] + dp(2)
+                    font_size: "14sp"
+                    halign: "left"
+                    valign: "top"
+                    text_size: self.width, None
+
+                Image:
+                    id: screenshot_image
+                    fit_mode: "contain"
+                    opacity: 0
+                    canvas.before:
+                        Color:
+                            rgba: app.palette["surface"]
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(12)]
+                    on_touch_down:
+                        if self.collide_point(*args[1].pos) and self.opacity == 1: root.open_lightbox(self.source)
+
+    Label:
+        # порожній стан: пунктирна рамка на всю область звіту, поки звіту нема
+        # під час аналізу теж ховаю, там і так видно статус і смужку
+        text: app.language and app.t("report_empty_hint")
+        color: app.palette["text_muted"]
+        font_size: "13sp"
+        halign: "center"
+        valign: "middle"
+        text_size: self.width - dp(24), None
+        size_hint: (None, None)
+        pos: report_area.pos
+        size: report_area.size
+        opacity: 0 if (root.has_report or root.is_running or root.preview_path) else 1
+        canvas.before:
+            Color:
+                rgba: app.palette["line"]
+            Line:
+                rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+                width: dp(1.3)
+                dash_length: dp(5)
+                dash_offset: dp(4)
+
+    Image:
+        # прев'ю обраного відео (кадр з початку), показую замість підказки
+        # коли є звіт або йде аналіз, ховаю
+        source: root.preview_path
+        fit_mode: "contain"
+        size_hint: (None, None)
+        pos: report_area.pos
+        size: report_area.size
+        opacity: 1 if (root.preview_path and not root.has_report and not root.is_running) else 0
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(12)]
+
+
+# =============================================================================
+# історія кадрів
+# =============================================================================
+
+<SelectCheckboxIndicator@ButtonBehavior+Widget>:
+    # візуальний індикатор вибору
+    # в HistoryRow він лежить всередині рядка, який і так тапається цілком
+    # а в шапці HistoryModal (кнопка "все") він окремий елемент,
+    # тому ButtonBehavior, щоб можна було тапнути по самому квадратику
+    is_selected: False
+    size_hint: (None, None)
+    size: (dp(26), dp(26))
+    canvas.before:
+        Color:
+            rgba: app.palette["accent"] if self.is_selected else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(7)]
+        Color:
+            rgba: app.palette["accent"] if self.is_selected else app.palette["text_muted"]
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(7)]
+            width: dp(1.6)
+    canvas.after:
+        Color:
+            rgba: 1, 1, 1, 1
+        Line:
+            points: [self.x + dp(6), self.y + dp(12), self.x + dp(11), self.y + dp(7), self.x + dp(20), self.y + dp(19)] if self.is_selected else []
+            width: dp(2)
+            cap: "round"
+            joint: "round"
+
+<HistoryRow>:
+    size_hint_y: None
+    height: dp(64)
+    padding: [dp(14), dp(8)]
+    spacing: dp(10)
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["surface_alt"] if self.is_selected else app.palette["card"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+    canvas.after:
+        PopMatrix
+
+    BoxLayout:
+        orientation: "vertical"
+        RoundedLabel:
+            text: root.date_text
+            bold: True
+            font_size: "15sp"
+            halign: "left"
+            valign: "middle"
+            # довгий текст скорочую, щоб він не ліз за рядок
+            shorten: True
+            text_size: self.size
+        SubtleLabel:
+            text: root.time_text
+            halign: "left"
+            valign: "middle"
+            shorten: True
+            text_size: self.size
+
+    SelectCheckboxIndicator:
+        is_selected: root.is_selected
+        opacity: 1 if root.selection_mode else 0
+        size_hint_x: None
+        pos_hint: {"center_y": 0.5}
+        # 26, як у базовому правилі, щоб квадратик скрізь був однаковий
+        width: dp(26) if root.selection_mode else 0
+        # індикатор сам кнопка і перехоплював би дотик,
+        # тому прокидаю його on_release назад на рядок, не забути
+        on_release: root.dispatch("on_release")
+
+<HistoryModal>:
+    # історія по сесіях, дві розкладки (прапорець wide):
+    # вузька (телефон): список сесій, тап відкриває сесію з кадрами
+    # широка (планшет, ландшафт): сесії зліва, кадри вибраної сесії справа
+    wide: Window.width >= dp(600)
+    size_hint: (None, 0.85)
+    # ширину обмежую, щоб на планшеті вікно не розтягувалось на весь екран
+    width: min(Window.width * 0.92, dp(960))
+    background_color: 0, 0, 0, 0
+    pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+
+    BoxLayout:
+        orientation: "vertical"
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            StencilPush
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            StencilUse
+        canvas.after:
+            StencilUnUse
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            StencilPop
+
+        BoxLayout:
+            # шапка: видалити і "все" для головного (лівого) списку, справа закрити
+            size_hint_y: None
+            height: dp(60)
+            padding: [dp(12), dp(18), dp(12), dp(6)]
+            spacing: dp(10)
+
+            GhostButton:
+                text: app.language and app.t("history_delete")
+                accent_color: app.palette["danger"] if (root.selection_mode and root.selected_count) else app.palette["surface_alt"]
+                color: (1, 1, 1, 1) if (root.selection_mode and root.selected_count) else app.palette["text_muted"]
+                bold: root.selection_mode
+                font_size: "14sp"
+                size_hint: (None, None)
+                size: (dp(96), dp(36))
+                pos_hint: {"center_y": 0.5}
+                # вібрацію не ставлю, її вже дає animate_press з базового правила
+                on_release: root.request_delete()
+
+            Widget:
+                # маленький фіксований проміжок після кнопки видалити
+                size_hint_x: None
+                width: dp(6)
+
+            BoxLayout:
+                # чекбокс і слово "все" - один візуальний блок
+                orientation: "horizontal"
+                size_hint: (None, None)
+                size: (dp(66), dp(36))
+                pos_hint: {"center_y": 0.5}
+                spacing: dp(6)
+
+                SelectCheckboxIndicator:
+                    is_selected: root.records_count > 0 and root.selected_count == root.records_count
+                    opacity: 1 if root.has_records else 0.3
+                    disabled: not root.has_records
+                    pos_hint: {"center_y": 0.5}
+                    on_release: root.toggle_select_all()
+
+                Button:
+                    text: app.language and app.t("history_select_all")
+                    background_normal: ""
+                    background_down: ""
+                    background_color: 0, 0, 0, 0
+                    color: app.palette["text_muted"]
+                    font_size: "13sp"
+                    halign: "left"
+                    valign: "middle"
+                    text_size: self.width, self.height
+                    padding: [dp(4), 0]
+                    disabled: not root.has_records
+                    on_release: root.toggle_select_all()
+
+            Widget:
+                # гнучкий проміжок штовхає кнопку закрити до правого краю
+                size_hint_x: 1
+
+            CloseButton:
+                size_hint: (None, None)
+                size: (dp(40), dp(40))
+                pos_hint: {"center_y": 0.5}
+                on_release: root.dismiss()
+
+        BoxLayout:
+            # рядок "Назад" і дата сесії, видно тільки всередині сесії на вузькому екрані
+            size_hint_y: None
+            height: dp(40) if root.in_session else 0
+            opacity: 1 if root.in_session else 0
+            disabled: not root.in_session
+            padding: [dp(12), 0, dp(12), dp(4)]
+            spacing: dp(10)
+
+            GhostButton:
+                text: app.language and app.t("back")
+                size_hint: (None, None)
+                size: (dp(90), dp(34))
+                pos_hint: {"center_y": 0.5}
+                on_release: root.go_back()
+
+            RoundedLabel:
+                text: root.session_title if root.in_session else ""
+                bold: True
+                font_size: "14sp"
+                halign: "left"
+                valign: "middle"
+                shorten: True
+                text_size: self.size
+
+        BoxLayout:
+            # область списків: ліва колонка завжди, права тільки на широкому екрані
+            orientation: "horizontal"
+
+            FloatLayout:
+                # ліва колонка: сесії (або кадри відкритої сесії на вузькому екрані)
+                size_hint_x: 0.42 if root.wide else 1
+
+                ScrollView:
+                    do_scroll_x: False
+                    size_hint: (1, 1)
+                    pos_hint: {'x': 0, 'y': 0}
+                    BoxLayout:
+                        id: history_list
+                        orientation: "vertical"
+                        size_hint_y: None
+                        height: self.minimum_height
+                        padding: [dp(12), dp(4)]
+                        spacing: dp(8)
+
+                RoundedLabel:
+                    text: app.language and app.t("history_empty")
+                    opacity: 0 if root.has_records else 1
+                    pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+                    halign: "center"
+                    valign: "middle"
+
+            Widget:
+                # тонка лінія між колонками, тільки на широкому екрані
+                size_hint_x: None
+                width: dp(1) if root.wide else 0
+                opacity: 1 if root.wide else 0
+                canvas:
+                    Color:
+                        rgba: app.palette["line"]
+                    Rectangle:
+                        pos: self.pos
+                        size: self.size
+
+            BoxLayout:
+                # права колонка: кадри вибраної сесії (на вузькому екрані ширина 0)
+                orientation: "vertical"
+                size_hint_x: 0.58 if root.wide else 0
+                opacity: 1 if root.wide else 0
+                disabled: not root.wide
+
+                BoxLayout:
+                    # шапка правої колонки: дата сесії, видалити і "все" для кадрів
+                    size_hint_y: None
+                    height: dp(52)
+                    padding: [dp(10), dp(8), dp(12), dp(6)]
+                    spacing: dp(8)
+
+                    RoundedLabel:
+                        text: root.session_title if root.wide else ""
+                        bold: True
+                        font_size: "14sp"
+                        halign: "left"
+                        valign: "middle"
+                        shorten: True
+                        text_size: self.size
+
+                    GhostButton:
+                        text: app.language and app.t("history_delete")
+                        accent_color: app.palette["danger"] if (root.frame_selection_mode and root.frame_selected_count) else app.palette["surface_alt"]
+                        color: (1, 1, 1, 1) if (root.frame_selection_mode and root.frame_selected_count) else app.palette["text_muted"]
+                        bold: root.frame_selection_mode
+                        font_size: "14sp"
+                        size_hint: (None, None)
+                        size: (dp(96), dp(34))
+                        pos_hint: {"center_y": 0.5}
+                        on_release: root.frames_request_delete()
+
+                    BoxLayout:
+                        orientation: "horizontal"
+                        size_hint: (None, None)
+                        size: (dp(66), dp(34))
+                        pos_hint: {"center_y": 0.5}
+                        spacing: dp(6)
+
+                        SelectCheckboxIndicator:
+                            is_selected: root.frame_records_count > 0 and root.frame_selected_count == root.frame_records_count
+                            opacity: 1 if root.has_frames else 0.3
+                            disabled: not root.has_frames
+                            pos_hint: {"center_y": 0.5}
+                            on_release: root.frames_toggle_select_all()
+
+                        Button:
+                            text: app.language and app.t("history_select_all")
+                            background_normal: ""
+                            background_down: ""
+                            background_color: 0, 0, 0, 0
+                            color: app.palette["text_muted"]
+                            font_size: "13sp"
+                            halign: "left"
+                            valign: "middle"
+                            text_size: self.width, self.height
+                            padding: [dp(4), 0]
+                            disabled: not root.has_frames
+                            on_release: root.frames_toggle_select_all()
+
+                FloatLayout:
+                    ScrollView:
+                        do_scroll_x: False
+                        size_hint: (1, 1)
+                        pos_hint: {'x': 0, 'y': 0}
+                        BoxLayout:
+                            id: frames_list
+                            orientation: "vertical"
+                            size_hint_y: None
+                            height: self.minimum_height
+                            padding: [dp(12), dp(4)]
+                            spacing: dp(8)
+
+                    RoundedLabel:
+                        # підказка, поки сесію не вибрано
+                        text: app.t("history_pick_session") if (app.language and root.wide) else ""
+                        opacity: 0 if (root.has_frames or not root.has_records) else 1
+                        pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+                        halign: "center"
+                        valign: "middle"
+
+        SubtleLabel:
+            # статус експорту ("Зберігаю кадри...", "Збережено...")
+            text: root.export_status
+            size_hint_y: None
+            height: dp(22) if root.export_status else 0
+            halign: "center"
+            valign: "middle"
+            text_size: self.width, self.height
+
+        BoxLayout:
+            # нижній ряд: "Зберегти всі" і "PDF сесії" для відкритої сесії
+            size_hint_y: None
+            height: dp(60) if root.export_visible else 0
+            opacity: 1 if root.export_visible else 0
+            disabled: not root.export_visible
+            padding: [dp(12), dp(4), dp(12), dp(12)]
+            spacing: dp(10)
+
+            AccentButton:
+                text: app.language and app.t("history_save_all")
+                inactive: root.export_busy
+                font_size: "14sp"
+                on_release: root.save_all_frames()
+
+            AccentButton:
+                text: app.language and app.t("history_export_pdf")
+                inactive: root.export_busy
+                font_size: "14sp"
+                on_release: root.export_session_pdf()
+
+<AboutModal>:
+    size_hint: (0.88, 0.8)
+    background_color: 0, 0, 0, 0
+    pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+
+    BoxLayout:
+        orientation: "vertical"
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            StencilPush
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            StencilUse
+        canvas.after:
+            StencilUnUse
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            StencilPop
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(60)
+            padding: [dp(16), dp(18), dp(12), dp(6)]
+
+            RoundedLabel:
+                text: app.language and app.t("about_title")
+                font_size: "18sp"
+                bold: True
+                halign: "left"
+                valign: "middle"
+                text_size: self.width, self.height
+
+            CloseButton:
+                size_hint: (None, None)
+                size: (dp(40), dp(40))
+                pos_hint: {'center_y': 0.5}
+                on_release: root.dismiss()
+
+        ScrollView:
+            do_scroll_x: False
+            BoxLayout:
+                orientation: "vertical"
+                size_hint_y: None
+                height: self.minimum_height
+                padding: [dp(16), dp(4), dp(16), dp(16)]
+                spacing: dp(18)
+
+                SubtleLabel:
+                    text: app.language and app.t("about_body")
+                    font_size: "14sp"
+                    halign: "left"
+                    valign: "top"
+                    text_size: self.width, None
+                    size_hint_y: None
+                    height: self.texture_size[1]
+
+                SubtleLabel:
+                    text: app.language and app.t("about_copyright")
+                    font_size: "12sp"
+                    bold: True
+                    halign: "left"
+                    valign: "top"
+                    text_size: self.width, None
+                    size_hint_y: None
+                    height: self.texture_size[1]
+                    opacity: 0.7
+
+
+# =============================================================================
+# маленькі вікна: підтвердження і пояснення типів аналізу
+# =============================================================================
+
+<ConfirmModal>:
+    size_hint: (0.86, None)
+    height: content.height
+    background_color: 0, 0, 0, 0
+    pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+
+    BoxLayout:
+        id: content
+        orientation: "vertical"
+        size_hint_y: None
+        height: self.minimum_height
+        padding: dp(20)
+        spacing: dp(16)
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(20)]
+
+        RoundedLabel:
+            text: root.message_text
+            # message_color порожній = звичайний колір тексту,
+            # жовтий приходить з ConfirmModal(warning=True)
+            color: root.message_color if root.message_color else app.palette["text"]
+            font_size: "15sp"
+            halign: "center"
+            valign: "middle"
+            text_size: self.width, None
+            size_hint_y: None
+            height: max(dp(40), self.texture_size[1] + dp(8))
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48)
+            spacing: dp(10)
+
+            GhostButton:
+                text: app.language and app.t("no")
+                bold: True
+                # вібрацію не ставлю, її вже дає animate_press з базового правила
+                on_release: root.dismiss()
+
+            GhostButton:
+                text: app.language and app.t("yes")
+                # yes_color порожній = червона кнопка, жовта буде для warning=True
+                accent_color: root.yes_color if root.yes_color else app.palette["danger"]
+                color: 1, 1, 1, 1
+                bold: True
+                on_release: root.confirm()
+
+<ModeInfoModal>:
+    # вікно з кнопки ⓘ біля "Тип аналізу"
+    size_hint: (0.88, None)
+    height: info_content.height
+    background_color: 0, 0, 0, 0
+    pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+
+    BoxLayout:
+        id: info_content
+        orientation: "vertical"
+        size_hint_y: None
+        height: self.minimum_height
+        padding: dp(22)
+        spacing: dp(14)
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+
+        RoundedLabel:
+            text: app.language and app.t("mode_info_title")
+            font_size: "19sp"
+            bold: True
+            halign: "left"
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1]
+
+        RoundedLabel:
+            text: app.language and app.t("mode_info_body")
+            font_size: "14sp"
+            halign: "left"
+            valign: "top"
+            text_size: self.width, None
+            size_hint_y: None
+            height: self.texture_size[1]
+
+        AccentButton:
+            text: app.language and app.t("got_it")
+            size_hint_y: None
+            height: dp(48)
+            on_release: root.dismiss()
+
+
+# =============================================================================
+# вікно "Налаштування" для режиму "Детально" (відкривається бордовою кнопкою)
+# =============================================================================
+
+<DetailSettingsModal>:
+    # висоту шторки підганяю під реальний контент
+    size_hint: (None, None)
+    width: min(Window.width, dp(600))
+    height: sheet_content.height
+    background_color: 0, 0, 0, 0
+
+    BoxLayout:
+        id: sheet_content
+        orientation: "vertical"
+        size_hint_y: None
+        height: self.minimum_height
+        padding: [dp(20), dp(16), dp(20), dp(20) + app.safe_bottom]
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22), dp(22), 0, 0]
+
+        RelativeLayout:
+            size_hint_y: None
+            height: dp(40)
+
+            RoundedLabel:
+                text: app.language and app.t("detail_settings_title")
+                font_size: "18sp"
+                bold: True
+                halign: "center"
+                pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+
+            CloseButton:
+                size_hint: (None, None)
+                size: (dp(40), dp(40))
+                pos_hint: {'right': 1, 'center_y': 0.5}
+                on_release: root.dismiss()
+
+        RoundedLabel:
+            text: root.level_title
+            font_size: "26sp"
+            bold: True
+            size_hint_y: None
+            height: dp(40)
+
+        SubtleLabel:
+            text: root.frames_text
+            font_size: "14sp"
+            size_hint_y: None
+            height: dp(20)
+
+        DetailLevelSlider:
+            id: level_slider
+            min: 0
+            max: 3
+
+        FloatLayout:
+            # підписи рівнів стоять рівно під точками повзунка
+            # центр кожного підпису рахую від x і ширини повзунка з відступом під кружок
+            size_hint_y: None
+            height: dp(42)
+
+            Label:
+                text: app.language and app.t("level_light")
+                size_hint: (None, None)
+                size: (dp(76), dp(20))
+                center_x: level_slider.x + level_slider.thumb_radius
+                y: self.parent.y + dp(20)
+                font_size: "12sp"
+                bold: level_slider.level == 0
+                color: app.palette["text"] if level_slider.level == 0 else app.palette["text_muted"]
+
+            Label:
+                text: app.language and app.t("level_medium")
+                size_hint: (None, None)
+                size: (dp(76), dp(20))
+                center_x: level_slider.x + level_slider.thumb_radius + (level_slider.width - 2 * level_slider.thumb_radius) / 3
+                y: self.parent.y + dp(20)
+                font_size: "12sp"
+                bold: level_slider.level == 1
+                color: app.palette["text"] if level_slider.level == 1 else app.palette["text_muted"]
+
+            Label:
+                text: app.language and app.t("level_high")
+                size_hint: (None, None)
+                size: (dp(76), dp(20))
+                center_x: level_slider.x + level_slider.thumb_radius + (level_slider.width - 2 * level_slider.thumb_radius) * 2 / 3
+                y: self.parent.y + dp(20)
+                font_size: "12sp"
+                color: app.palette["locked"]
+
+            Label:
+                text: app.language and app.t("level_max_short")
+                size_hint: (None, None)
+                size: (dp(76), dp(20))
+                center_x: level_slider.x + level_slider.width - level_slider.thumb_radius
+                y: self.parent.y + dp(20)
+                font_size: "12sp"
+                color: app.palette["locked"]
+
+            LockIcon:
+                center_x: level_slider.x + level_slider.thumb_radius + (level_slider.width - 2 * level_slider.thumb_radius) * 2 / 3
+                y: self.parent.y + dp(2)
+
+            LockIcon:
+                center_x: level_slider.x + level_slider.width - level_slider.thumb_radius
+                y: self.parent.y + dp(2)
+
+        SubtleLabel:
+            # постійний підпис під замками, щоб було видно чому рівні закриті
+            # (плашка нижче виїжджає тільки після тапу)
+            text: app.language and app.t("detail_locked_caption")
+            font_size: "11sp"
+            halign: "right"
+            valign: "middle"
+            text_size: self.width, None
+            size_hint_y: None
+            height: dp(16)
+
+        BoxLayout:
+            # плашка "недоступно на телефоні", виїжджає після тапу по заблокованому рівню
+            # висота і прозорість їдуть разом з note_reveal (0..1), щоб шторка росла плавно
+            size_hint_y: None
+            height: dp(78) * root.note_reveal
+            opacity: root.note_reveal
+            padding: [dp(14), dp(8)]
+            canvas.before:
+                Color:
+                    rgba: app.palette["note_bg"]
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(14)]
+
+            Label:
+                text: app.language and app.t("detail_locked_message")
+                color: app.palette["note_text"]
+                font_size: "12sp"
+                halign: "left"
+                valign: "middle"
+                text_size: self.size
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40)
+            spacing: dp(10)
+
+            SelectCheckboxIndicator:
+                is_selected: root.remember
+                pos_hint: {"center_y": 0.5}
+                on_release: root.toggle_remember()
+
+            Button:
+                text: app.language and app.t("remember_settings")
+                background_normal: ""
+                background_down: ""
+                background_color: 0, 0, 0, 0
+                color: app.palette["text_muted"]
+                font_size: "14sp"
+                halign: "left"
+                valign: "middle"
+                text_size: self.size
+                on_release: root.toggle_remember()
+
+
+# =============================================================================
+# меню (шторка знизу), всі пункти як на десктопі
+# =============================================================================
+
+<MenuModal>:
+    # меню це панель зліва на всю висоту
+    # size_hint і pos_hint ставить main.py, а ширину тут: до 320dp, але не більше 85% екрана
+    width: min(dp(320), Window.width * 0.85)
+    background_color: 0, 0, 0, 0
+
+    BoxLayout:
+        orientation: "vertical"
+        canvas.before:
+            Color:
+                rgba: app.palette["surface"]
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                # закруглені тільки праві кути
+                radius: [0, dp(22), dp(22), 0]
+
+        Widget:
+            # місце під статус-бар
+            size_hint_y: None
+            height: app.safe_top
+
+        RelativeLayout:
+            size_hint_y: None
+            height: dp(64)
+
+            RoundedLabel:
+                text: app.language and app.t("menu_title")
+                font_size: "18sp"
+                bold: True
+                halign: "center"
+                pos_hint: {'center_x': 0.5, 'center_y': 0.5}
+
+            CloseButton:
+                size_hint: (None, None)
+                size: (dp(40), dp(40))
+                pos_hint: {'right': 0.95, 'center_y': 0.5}
+                on_release: root.dismiss()
+
+        ScrollView:
+            do_scroll_x: False
+
+            BoxLayout:
+                id: menu_content
+                orientation: "vertical"
+                size_hint_y: None
+                height: self.minimum_height
+                padding: [dp(20) + app.safe_left, dp(4), dp(20), dp(24) + app.safe_bottom]
+                spacing: dp(10)
+
+                SubtleLabel:
+                    text: app.language and app.t("menu_theme")
+                    size_hint_y: None
+                    height: dp(20)
+                    halign: "left"
+                    text_size: self.width, None
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(42)
+                    spacing: dp(8)
+                    ThemeChipButton:
+                        text: app.language and app.t("theme_auto")
+                        is_selected: app.theme_name == "auto"
+                        on_release: app.safe_set_theme("auto")
+                    ThemeChipButton:
+                        text: app.language and app.t("theme_light")
+                        is_selected: app.theme_name == "light"
+                        on_release: app.safe_set_theme("light")
+                    ThemeChipButton:
+                        text: app.language and app.t("theme_dark")
+                        is_selected: app.theme_name == "dark"
+                        on_release: app.safe_set_theme("dark")
+
+                SubtleLabel:
+                    text: app.language and app.t("menu_language")
+                    size_hint_y: None
+                    height: dp(20)
+                    halign: "left"
+                    text_size: self.width, None
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(42)
+                    spacing: dp(8)
+                    ThemeChipButton:
+                        text: "UA"
+                        is_selected: app.language == "ua"
+                        on_release: app.safe_set_language("ua")
+                    ThemeChipButton:
+                        text: "EN"
+                        is_selected: app.language == "en"
+                        on_release: app.safe_set_language("en")
+
+                Widget:
+                    size_hint_y: None
+                    height: dp(1)
+                    canvas:
+                        Color:
+                            rgba: app.palette["line"]
+                        Rectangle:
+                            pos: self.pos
+                            size: self.size
+
+                MenuItemButton:
+                    text: app.language and app.t("menu_history")
+                    size_hint_y: None
+                    height: dp(50)
+                    on_release: root.open_history()
+
+                MenuItemButton:
+                    text: app.language and app.t("menu_about")
+                    size_hint_y: None
+                    height: dp(50)
+                    on_release: root.open_about()
+
+                MenuItemButton:
+                    text: app.language and (app.t("menu_use_builtin_key") if app.using_custom_key else app.t("menu_use_own_key"))
+                    size_hint_y: None
+                    height: dp(50)
+                    on_release: root.use_builtin_key() if app.using_custom_key else root.use_own_key()
+
+                SubtleLabel:
+                    # який ключ зараз працює
+                    text: app.language and (app.t("key_status_custom") if app.using_custom_key else app.t("key_status_builtin"))
+                    font_size: "12sp"
+                    size_hint_y: None
+                    height: dp(18)
+                    halign: "left"
+                    text_size: self.width, None
+
+                BoxLayout:
+                    # тип ключа (безкоштовний чи платний) має сенс тільки для власного ключа,
+                    # для вбудованого він завжди безкоштовний, тому блок схований
+                    orientation: "vertical"
+                    size_hint_y: None
+                    height: dp(70) if app.using_custom_key else 0
+                    opacity: 1 if app.using_custom_key else 0
+                    disabled: not app.using_custom_key
+                    spacing: dp(6)
+
+                    SubtleLabel:
+                        text: app.language and app.t("menu_api_tier")
+                        size_hint_y: None
+                        height: dp(20)
+                        halign: "left"
+                        text_size: self.width, None
+
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(42)
+                        spacing: dp(8)
+                        ThemeChipButton:
+                            text: app.language and app.t("tier_free")
+                            is_selected: app.api_tier == "free"
+                            on_release: app.set_api_tier("free")
+                        ThemeChipButton:
+                            text: app.language and app.t("tier_paid")
+                            is_selected: app.api_tier == "paid"
+                            on_release: app.set_api_tier("paid")
+
+                Widget:
+                    size_hint_y: None
+                    height: dp(1)
+                    canvas:
+                        Color:
+                            rgba: app.palette["line"]
+                        Rectangle:
+                            pos: self.pos
+                            size: self.size
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(34)
+
+                    SubtleLabel:
+                        text: app.language and app.t("menu_vibration")
+                        font_size: "14sp"
+                        halign: "left"
+                        valign: "middle"
+                        text_size: self.size
+
+                    ToggleSwitch:
+                        pos_hint: {"center_y": 0.5}
+                        active: app.vibration_enabled
+                        on_active: app.toggle_vibration(self.active)
+
+                BoxLayout:
+                    orientation: "vertical"
+                    size_hint_y: None
+                    height: dp(60)
+                    disabled: not app.vibration_enabled
+                    opacity: 1 if app.vibration_enabled else 0.4
+
+                    SubtleLabel:
+                        text: app.language and app.t("menu_vibration_strength")
+                        font_size: "13sp"
+                        halign: "left"
+                        text_size: self.width, None
+
+                    VibrationSlider:
+                        min: 0.15
+                        max: 1.0
+                        value: app.vibration_strength
+                        on_value: app.save_vibration(self.value); root.test_vibrate(self, self.value)
+
+                Widget:
+                    size_hint_y: None
+                    height: dp(1)
+                    canvas:
+                        Color:
+                            rgba: app.palette["line"]
+                        Rectangle:
+                            pos: self.pos
+                            size: self.size
+
+                GhostButton:
+                    text: app.language and app.t("menu_delete_all")
+                    # колір пишу через тернарник з палітрою, щоб він перевиконувався
+                    # разом з базовим правилом при зміні теми
+                    # інакше текст сіріє в момент перемикання теми, не забути
+                    color: (1, 1, 1, 1) if True else app.palette["text_muted"]
+                    bold: True
+                    accent_color: app.palette["danger"]
+                    size_hint_y: None
+                    height: dp(48)
+                    on_release: root.delete_all()
+
+                GhostButton:
+                    text: app.language and app.t("menu_exit")
+                    size_hint_y: None
+                    height: dp(48)
+                    on_release: root.exit_app()
+
+# © 2026 Тимур Каленик (Timur Kalenik Corporation) — timurkalenik950@gmail.com
