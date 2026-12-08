@@ -890,7 +890,7 @@ class MenuModal(ModalView):
         return super().on_touch_move(touch)
 
     def open_history(self):
-        # меню під історією закриваю, щоб "Назад" з історії вів на головний екран
+        # закриваю меню і відкриваю історію
         self.dismiss()
         HistoryModal().open()
 
@@ -1202,8 +1202,7 @@ class LightboxModal(ModalView):
             halign="center", valign="middle",
             pos_hint={'center_x': 0.5, 'y': 0.035},
         )
-        # ширину тексту беру від ширини блоку, а висоту блоку від тексту,
-        # бо раніше було завжди 48dp і довгий опис вилазив за капсулу
+        # висота підпису під довжину опису
         self._description_label.bind(
             width=lambda w, v: setattr(w, "text_size", (w.width - dp(24), None)),
             texture_size=lambda w, ts: setattr(w, "height", max(dp(48), ts[1] + dp(20))),
@@ -1321,14 +1320,12 @@ class LightboxModal(ModalView):
 
 
 class HistoryDayHeader(Label):
-    # заголовок дня в списку сесій ("Сьогодні", "Вчора", "5 грудня 2026")
+    # заголовок дня в історії
     pass
 
 
 class SessionCard(ButtonBehavior, BoxLayout):
-    # картка одного аналізу: зліва мініатюра першого кадру, справа запит,
-    # під ним "дата час · N кадрів" і назва відео
-    # що робити на тап вирішує HistoryModal._on_row_tap(), картка просто кидає on_release
+    # картка сесії: мініатюра, запит, дата, кількість кадрів, відео
     scale = NumericProperty(1.0)
     record_id = StringProperty("")
     prompt_text = StringProperty("")
@@ -1340,7 +1337,7 @@ class SessionCard(ButtonBehavior, BoxLayout):
 
 
 class FrameRow(ButtonBehavior, BoxLayout):
-    # рядок кадру всередині сесії: мініатюра, час і опис до 2 рядків
+    # рядок кадру в сесії: мініатюра, час, опис
     scale = NumericProperty(1.0)
     record_id = StringProperty("")
     time_text = StringProperty("")
@@ -1350,26 +1347,16 @@ class FrameRow(ButtonBehavior, BoxLayout):
     selection_mode = BooleanProperty(False)
 
 
-# скільки рядків історії додаю за один кадр екрана, щоб сесія на 100+ кадрів
-# не вішала інтерфейс
+# скільки рядків історії додаю за раз
 ROWS_PER_PORTION = 12
 
 
 class HistoryModal(ModalView):
-    # історія по сесіях, читає screenshots/<id_сесії>/meta.json (див. history_store.py)
-    #
-    # дві розкладки (прапорець wide дає кв за розміром вікна):
-    # - вузька (телефон): на весь екран, один список. Спершу картки сесій, згруповані
-    #   по днях, тап відкриває сесію (in_session=True), всередині кадри,
-    #   "Назад" повертає до сесій
-    # - широка (планшет): зліва сесії, справа кадри вибраної сесії (current_session).
-    #   in_session тут завжди фолс, а права колонка має свій режим вибору (frame_*)
-    #
-    # рядки не перебудовую на кожен тап по чекбоксу, тільки міняю is_selected
-    # у потрібного рядка, тому прокрутка не стрибає
-    # рядки додаю порціями, мініатюри роблю у фоновому потоці
-    # лічильники _primary_gen і _frames_gen ростуть при кожному перемальовуванні
-    # і при закритті, тому старі фонові результати просто ігнорую *щоб не забути*
+    # історія по сесіях (див. history_store.py)
+    # телефон: на весь екран, сесії по днях, тап відкриває сесію
+    # планшет (wide): зліва сесії, справа кадри вибраної сесії
+    # рядки додаю порціями, мініатюри роблю у фоні
+    # _primary_gen і _frames_gen - номер поточного списку *щоб не забути*
     selection_mode = BooleanProperty(False)
     has_records = BooleanProperty(False)
     selected_count = NumericProperty(0)
@@ -1392,22 +1379,22 @@ class HistoryModal(ModalView):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        # records це те, що зараз у головному списку: сесії або кадри відкритої сесії
+        # головний список: сесії або кадри відкритої сесії
         self.records = []
         self.selected_ids = set()
-        # відкрита сесія (у широкій розкладці це та, що показана справа)
+        # відкрита сесія
         self.current_session = None
         self.frame_records = []
         self.frame_selected_ids = set()
         self.screenshots_dir = ""
-        # id запису -> віджет рядка, щоб міняти виділення без перебудови
+        # id запису -> віджет рядка
         self._primary_rows = {}
         self._frame_rows = {}
         self._primary_gen = 0
         self._frames_gen = 0
-        # (id_сесії, файл кадру) -> шлях мініатюри, яку вже бачив на диску
+        # (id_сесії, файл кадру) -> шлях мініатюри
         self._thumbs = {}
-        # on_wide спрацьовує ще під час застосування кв, до цього рядка
+        # прапорець для on_wide
         self._ready = True
 
     def on_open(self):
@@ -1415,12 +1402,12 @@ class HistoryModal(ModalView):
 
     def on_dismiss(self):
         Clock.unschedule(self._clear_export_status)
-        # вікно закрили: фонові мініатюри і порції рядків далі не потрібні
+        # зупиняю фонові мініатюри і порції рядків
         self._primary_gen += 1
         self._frames_gen += 1
 
     def on_wide(self, instance, value):
-        # розкладка змінилась (поворот екрана): починаю з чистого стану
+        # поворот екрана, все з нуля
         if not getattr(self, "_ready", False):
             return
         self.in_session = False
@@ -1432,9 +1419,7 @@ class HistoryModal(ModalView):
         self._reload()
 
     def _handle_keyboard(self, window, key, *largs):
-        # системна кнопка "Назад" на андроїді (27):
-        # спершу знімає режим вибору, потім виходить із сесії до списку,
-        # і тільки потім закриває історію
+        # кнопка "Назад" на андроїді (27): вибір -> сесія -> історія
         if key == 27 and self._is_selecting():
             self._cancel_selection()
             return True
@@ -1447,7 +1432,7 @@ class HistoryModal(ModalView):
         return False
 
     def header_back(self):
-        # кнопка "Назад" у шапці: у сесії назад до списку, у списку закриваю історію
+        # кнопка "Назад" у шапці
         if self.in_session:
             self.go_back()
         else:
@@ -1478,7 +1463,7 @@ class HistoryModal(ModalView):
         return frames
 
     def _primary_shows_frames(self):
-        # головний список показує кадри тільки у вузькій розкладці всередині сесії
+        # кадри в головному списку (телефон, всередині сесії)
         return (not self.wide) and self.in_session
 
     def _frames_word(self, count):
@@ -1486,14 +1471,14 @@ class HistoryModal(ModalView):
         return frames_text(count, app.language)
 
     def _session_cover(self, session):
-        # обкладинка сесії це її перший кадр за часом
+        # обкладинка сесії - перший кадр
         frames = self._sorted_frames(session)
         if not frames:
             return ""
         return frames[0].get("filename", "")
 
     def _known_thumb(self, session_id, filename):
-        # шлях мініатюри, якщо вона вже є на диску (тільки перевірка файлу, без пілоу)
+        # шлях мініатюри, якщо вона вже є
         if not filename:
             return ""
         key = (session_id, filename)
@@ -1514,14 +1499,14 @@ class HistoryModal(ModalView):
             "history_card_info", date=day_text, time=hour_text,
             frames=self._frames_word(len(session.get("frames", []))),
         )
-        # 64 символи це приблизно 2 рядки картки, тоді "…" видно в кінці
+        # запит до 64 символів
         if prompt:
             return self._short(prompt, 64), info, self._short(video, 40)
-        # запиту нема: замість нього назва відео, а нижній рядок порожній
+        # запиту нема - показую назву відео
         return self._short(video, 64) or "—", info, ""
 
     def _group_sessions(self, sessions):
-        # сесії вже від нових до старих, вставляю заголовок перед кожним новим днем
+        # ф-ція групування сесій по днях
         app = App.get_running_app()
         today = datetime.now().date()
         items = []
@@ -1548,7 +1533,7 @@ class HistoryModal(ModalView):
         self.screenshots_dir = get_screenshots_dir(app)
         sessions = history_store.load_sessions(self.screenshots_dir)
 
-        # відкриту сесію могли видалити, беру свіжу копію
+        # свіжа копія відкритої сесії
         if self.current_session is not None:
             self.current_session = history_store.load_session(
                 self.screenshots_dir, self.current_session["id"]
@@ -1609,7 +1594,7 @@ class HistoryModal(ModalView):
             self.session_info = ""
             self.session_has_frames = False
 
-        # текст для порожнього списку: порожня сесія і порожня історія це різні речі
+        # текст для порожнього списку
         if self._primary_shows_frames():
             self.primary_empty_text = app.t("history_session_empty")
         else:
@@ -1646,13 +1631,13 @@ class HistoryModal(ModalView):
             return self.frame_selection_mode and record_id in self.frame_selected_ids
         if self.selection_mode:
             return record_id in self.selected_ids
-        # у широкій розкладці підсвічую сесію, яка відкрита справа
+        # на планшеті підсвічую відкриту сесію
         if self.wide and self.current_session is not None:
             return record_id == self.current_session["id"]
         return False
 
     def _sync_rows(self, target):
-        # оновлюю тільки вигляд готових рядків, без перебудови списку
+        # оновлюю виділення в рядках
         mode = self._mode_of(target)
         for record_id, row in self._rows_of(target).items():
             row.selection_mode = mode
@@ -1691,7 +1676,7 @@ class HistoryModal(ModalView):
         return row
 
     def _add_rows_in_portions(self, box, items, gen, target):
-        # перша порція одразу (щоб не блимало), решта по кадру екрана
+        # ф-ція порцій, перша одразу
         rows = self._rows_of(target)
         state = {"index": 0}
 
@@ -1743,8 +1728,7 @@ class HistoryModal(ModalView):
     # ---------- мініатюри у фоні ----------
 
     def _start_thumb_worker(self, items, gen, target):
-        # збираю кадри без мініатюри і роблю їх в окремому потоці
-        # (старі сесії, створені до мініатюр, отримують їх тут при першому відкритті)
+        # кадри без мініатюри роблю в окремому потоці
         jobs = []
         for kind, data in items:
             if kind == "day":
@@ -1768,7 +1752,7 @@ class HistoryModal(ModalView):
 
     def _thumb_worker(self, jobs, gen, target, screenshots_dir):
         for record_id, session_id, filename in jobs:
-            # вікно закрили або відкрили іншу сесію: далі не роблю
+            # список змінився - зупиняюсь
             if gen != self._gen_of(target):
                 return
             path = history_store.ensure_thumb(screenshots_dir, session_id, filename)
@@ -1780,7 +1764,7 @@ class HistoryModal(ModalView):
             )
 
     def _on_thumb_ready(self, gen, target, record_id, session_id, filename, path):
-        # у кеш кладу завжди, а рядок оновлюю тільки якщо він ще з того самого списку
+        # кладу в кеш і оновлюю рядок
         self._thumbs[(session_id, filename)] = path
         if gen != self._gen_of(target):
             return
@@ -1806,7 +1790,7 @@ class HistoryModal(ModalView):
         ).open()
 
     def _toggle_selected(self, target, record_id):
-        # перемикаю один рядок і міняю тільки його вигляд
+        # перемикаю виділення одного рядка
         if target == "frames":
             selected = self.frame_selected_ids
         else:
@@ -1822,7 +1806,7 @@ class HistoryModal(ModalView):
 
     def _on_row_tap(self, record):
         if self.selection_mode:
-            # вібрацію тут не роблю, бо рядок уже вібрує через animate_press
+            # режим вибору
             self._toggle_selected("primary", record["id"])
             return
 
@@ -1832,7 +1816,7 @@ class HistoryModal(ModalView):
 
         # тап по сесії
         if self.wide:
-            # справа покажу її кадри, лівий список не перебудовую
+            # справа показую її кадри
             self.current_session = record
             self.frame_selection_mode = False
             self.frame_selected_ids = set()
@@ -1880,7 +1864,7 @@ class HistoryModal(ModalView):
         self._refresh_flags()
 
     def toggle_select_all(self):
-        # тут вібрація лишається, бо чекбокс "все" не проходить через animate_press
+        # чекбокс "все"
         haptic_feedback()
         if not self.selection_mode:
             self.selection_mode = True
@@ -1892,10 +1876,7 @@ class HistoryModal(ModalView):
         self._refresh_flags()
 
     def request_delete(self):
-        # вібрацію не ставлю: кнопка "Видалити" вже вібрує через animate_press
-
-        # кнопка "Видалити" це і вхід у режим вибору, і підтвердження,
-        # залежить від стану
+        # кнопка "Видалити": вхід у режим вибору або підтвердження
         if not self.selection_mode:
             if not self.records:
                 return
@@ -1905,8 +1886,7 @@ class HistoryModal(ModalView):
             return
 
         if not self.selected_ids:
-            # режим вибору, але нічого не позначено, це "скасувати вибір",
-            # а не "видалити нуль"
+            # нічого не вибрано - виходжу з режиму вибору
             self.selection_mode = False
             self._sync_rows("primary")
             self._refresh_flags()
@@ -1923,8 +1903,7 @@ class HistoryModal(ModalView):
     def _do_delete(self):
         ids_to_delete = set(self.selected_ids)
         if self._primary_shows_frames():
-            # якщо видалили всі кадри, history_store прибирає і саму сесію,
-            # тоді _reload сам поверне до списку сесій
+            # всі кадри видалили - сесія теж видаляється
             history_store.delete_frames(
                 self.screenshots_dir, self.current_session["id"], ids_to_delete
             )
@@ -2031,7 +2010,7 @@ class HistoryModal(ModalView):
         Clock.schedule_once(lambda dt: self._finish_export(text, ok))
 
     def export_session_pdf(self):
-        # "PDF сесії": один пдф, по сторінці на кадр
+        # "пдф сесії": по сторінці на кадр
         session = self.current_session
         if self.export_busy or session is None:
             return
@@ -2063,8 +2042,7 @@ class HistoryModal(ModalView):
         app = App.get_running_app()
         tmp_path = None
         try:
-            # пдф спочатку пишу в свою теку (там точно є права),
-            # а потім переношу в публічне місце, як у LightboxModal
+            # пдф пишу в свою теку і переношу в публічне місце
             tmp_dir = os.path.join(user_data_dir, "pdf_exports")
             os.makedirs(tmp_dir, exist_ok=True)
             filename = pdf_export.build_session_pdf_filename(session_id)
