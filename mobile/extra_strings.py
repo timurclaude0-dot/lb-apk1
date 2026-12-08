@@ -26,6 +26,12 @@ EXTRA_STRINGS = {
         "history_pdf_working": "Створюю PDF...",
         "history_pick_session": "Обери сесію зліва",
         "history_session_summary": "{video} · {count} кадр(ів)",
+        "history_sessions_title": "Історія аналізів",
+        "history_no_sessions": "Ще немає аналізів.\nОбери відео і почни перший",
+        "history_session_empty": "За цим запитом нічого не знайдено",
+        "history_card_info": "{date} {time} · {frames}",
+        "history_today": "Сьогодні",
+        "history_yesterday": "Вчора",
         "history_delete_confirm_sessions": (
             "Видалити {count} сесій(ї) разом з усіма кадрами? Цю дію не можна скасувати."
         ),
@@ -69,6 +75,12 @@ EXTRA_STRINGS = {
         "history_pdf_working": "Creating PDF...",
         "history_pick_session": "Pick a session on the left",
         "history_session_summary": "{video} · {count} frame(s)",
+        "history_sessions_title": "Analysis history",
+        "history_no_sessions": "No analyses yet.\nPick a video and run the first one",
+        "history_session_empty": "Nothing was found for this query",
+        "history_card_info": "{date} {time} · {frames}",
+        "history_today": "Today",
+        "history_yesterday": "Yesterday",
         "history_delete_confirm_sessions": (
             "Delete {count} session(s) with all their frames? This can't be undone."
         ),
@@ -100,6 +112,51 @@ EXTRA_STRINGS = {
         ),
     },
 }
+
+
+# місяці в родовому відмінку для заголовків днів в історії ("5 грудня 2026")
+MONTHS_UA = [
+    "січня", "лютого", "березня", "квітня", "травня", "червня",
+    "липня", "серпня", "вересня", "жовтня", "листопада", "грудня",
+]
+MONTHS_EN = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+
+def frames_text(count, language):
+    # "1 кадр", "2 кадри", "5 кадрів" з правильною формою
+    # 11-14 завжди "кадрів", а 21, 31... знову "кадр"
+    count = int(count)
+    if language != "ua":
+        if count == 1:
+            return "1 frame"
+        return str(count) + " frames"
+    last_two = count % 100
+    last = count % 10
+    if 11 <= last_two <= 14:
+        word = "кадрів"
+    elif last == 1:
+        word = "кадр"
+    elif 2 <= last <= 4:
+        word = "кадри"
+    else:
+        word = "кадрів"
+    return str(count) + " " + word
+
+
+def day_title(day, today, language):
+    # заголовок групи днів: "Сьогодні", "Вчора" або "5 грудня 2026"
+    # day і today це об'єкти date
+    delta = (today - day).days
+    if delta == 0:
+        return find_extra_text(language, "history_today")
+    if delta == 1:
+        return find_extra_text(language, "history_yesterday")
+    if language == "ua":
+        return "%d %s %d" % (day.day, MONTHS_UA[day.month - 1], day.year)
+    return "%s %d, %d" % (MONTHS_EN[day.month - 1], day.day, day.year)
 
 
 def find_extra_text(language, key):
