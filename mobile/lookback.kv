@@ -1241,11 +1241,49 @@
             cap: "round"
             joint: "round"
 
-<HistoryRow>:
+<HistoryThumb@Widget>:
+    # мініатюра кадру в історії; поки картинки нема, малюю заглушку-камеру
+    source: ""
+    canvas.before:
+        Color:
+            rgba: app.palette["surface_alt"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+        Color:
+            rgba: list(app.palette["text_muted"][:3]) + [0 if self.source else 0.6]
+        Line:
+            rounded_rectangle: [self.center_x - dp(13), self.center_y - dp(9), dp(26), dp(18), dp(4)]
+            width: dp(1.3)
+        Line:
+            circle: [self.center_x, self.center_y, dp(5)]
+            width: dp(1.3)
+    Image:
+        source: root.source
+        fit_mode: "cover"
+        opacity: 1 if root.source else 0
+        pos: root.pos
+        size: root.size
+
+<HistoryDayHeader>:
+    # заголовок дня над картками сесій
     size_hint_y: None
-    height: dp(64)
-    padding: [dp(14), dp(8)]
-    spacing: dp(10)
+    height: dp(34)
+    color: app.palette["text_muted"]
+    bold: True
+    font_size: "13sp"
+    halign: "left"
+    valign: "bottom"
+    padding: [dp(4), 0, dp(4), dp(4)]
+    text_size: self.size
+
+<SessionCard>:
+    # картка аналізу: мініатюра, запит, "дата час · N кадрів", відео
+    size_hint_y: None
+    height: dp(96)
+    padding: [dp(10), dp(10), dp(12), dp(10)]
+    spacing: dp(12)
     on_press: animate_press(self)
     on_release: animate_release(self)
     canvas.before:
@@ -1263,23 +1301,51 @@
     canvas.after:
         PopMatrix
 
+    HistoryThumb:
+        source: root.thumb_source
+        size_hint: (None, None)
+        size: (dp(72), dp(72))
+        pos_hint: {"center_y": 0.5}
+
     BoxLayout:
+        # висоти тут фіксовані: size_hint_y 0 ківі вважає не нулем, а "без підказки",
+        # і тоді рядок брав 100px і текст вилазив у сусідню картку *щоб не забути*
         orientation: "vertical"
+
         RoundedLabel:
-            text: root.date_text
+            # запит до 2 рядків, далі обрізаю (сам текст уже скорочений у main.py)
+            text: root.prompt_text
             bold: True
             font_size: "15sp"
             halign: "left"
-            valign: "middle"
-            # довгий текст скорочую, щоб він не ліз за рядок
-            shorten: True
-            text_size: self.size
+            valign: "top"
+            max_lines: 2
+            text_size: self.width, None
+            size_hint_y: None
+            height: min(self.texture_size[1], dp(40))
+
+        Widget:
+            # проміжок, щоб дата і відео були внизу картки
+
         SubtleLabel:
-            text: root.time_text
+            text: root.info_text
             halign: "left"
             valign: "middle"
             shorten: True
             text_size: self.size
+            size_hint_y: None
+            height: dp(18)
+
+        SubtleLabel:
+            text: root.video_text
+            font_size: "12sp"
+            halign: "left"
+            valign: "middle"
+            shorten: True
+            text_size: self.size
+            size_hint_y: None
+            height: dp(16) if root.video_text else 0
+            opacity: 1 if root.video_text else 0
 
     SelectCheckboxIndicator:
         is_selected: root.is_selected
@@ -1289,15 +1355,80 @@
         # 26, як у базовому правилі, щоб квадратик скрізь був однаковий
         width: dp(26) if root.selection_mode else 0
         # індикатор сам кнопка і перехоплював би дотик,
-        # тому прокидаю його on_release назад на рядок, не забути
+        # тому прокидаю його on_release назад на картку, не забути
+        on_release: root.dispatch("on_release")
+
+<FrameRow>:
+    # рядок кадру в сесії: мініатюра, час, опис до 2 рядків
+    size_hint_y: None
+    height: dp(84)
+    padding: [dp(10), dp(10), dp(12), dp(10)]
+    spacing: dp(12)
+    on_press: animate_press(self)
+    on_release: animate_release(self)
+    canvas.before:
+        PushMatrix
+        Scale:
+            origin: self.center
+            x: self.scale
+            y: self.scale
+        Color:
+            rgba: app.palette["surface_alt"] if self.is_selected else app.palette["card"]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+    canvas.after:
+        PopMatrix
+
+    HistoryThumb:
+        source: root.thumb_source
+        size_hint: (None, None)
+        size: (dp(96), dp(64))
+        pos_hint: {"center_y": 0.5}
+
+    BoxLayout:
+        orientation: "vertical"
+        spacing: dp(2)
+
+        RoundedLabel:
+            text: root.time_text
+            bold: True
+            font_size: "15sp"
+            halign: "left"
+            valign: "middle"
+            shorten: True
+            text_size: self.size
+            size_hint_y: None
+            height: dp(22)
+
+        SubtleLabel:
+            # опис до 2 рядків
+            text: root.description_text
+            halign: "left"
+            valign: "top"
+            max_lines: 2
+            text_size: self.width, None
+            size_hint_y: None
+            height: min(self.texture_size[1], dp(36))
+
+        Widget:
+
+    SelectCheckboxIndicator:
+        is_selected: root.is_selected
+        opacity: 1 if root.selection_mode else 0
+        size_hint_x: None
+        pos_hint: {"center_y": 0.5}
+        width: dp(26) if root.selection_mode else 0
         on_release: root.dispatch("on_release")
 
 <HistoryModal>:
     # історія по сесіях, дві розкладки (прапорець wide):
-    # вузька (телефон): список сесій, тап відкриває сесію з кадрами
-    # широка (планшет, ландшафт): сесії зліва, кадри вибраної сесії справа
+    # вузька (телефон): на весь екран з safe area, список сесій по днях,
+    #   тап відкриває сесію з кадрами
+    # широка (планшет, ландшафт): вікно по центру, сесії зліва, кадри справа
     wide: Window.width >= dp(600)
-    size_hint: (None, 0.85)
+    size_hint: (None, 0.92) if self.wide else (1, 1)
     # ширину обмежую, щоб на планшеті вікно не розтягувалось на весь екран
     width: min(Window.width * 0.92, dp(960))
     background_color: 0, 0, 0, 0
@@ -1305,63 +1436,68 @@
 
     BoxLayout:
         orientation: "vertical"
+        # на телефоні відступаю від вирізу і системних панелей
+        padding: [0, 0, 0, 0] if root.wide else [app.safe_left, app.safe_top, app.safe_right, app.safe_bottom]
         canvas.before:
             Color:
-                rgba: app.palette["surface"]
+                rgba: app.palette["surface"] if root.wide else app.palette["bg"]
             RoundedRectangle:
                 pos: self.pos
                 size: self.size
-                radius: [dp(22)]
+                radius: [dp(22)] if root.wide else [0]
             StencilPush
             RoundedRectangle:
                 pos: self.pos
                 size: self.size
-                radius: [dp(22)]
+                radius: [dp(22)] if root.wide else [0]
             StencilUse
         canvas.after:
             StencilUnUse
             RoundedRectangle:
                 pos: self.pos
                 size: self.size
-                radius: [dp(22)]
+                radius: [dp(22)] if root.wide else [0]
             StencilPop
 
         BoxLayout:
-            # шапка: видалити і "все" для головного (лівого) списку, справа закрити
+            # одна шапка: Назад, заголовок, ("все" у режимі вибору), Видалити
             size_hint_y: None
             height: dp(60)
-            padding: [dp(12), dp(18), dp(12), dp(6)]
-            spacing: dp(10)
+            padding: [dp(12), dp(10), dp(12), dp(6)]
+            spacing: dp(8)
 
             GhostButton:
-                text: app.language and app.t("history_delete")
-                accent_color: app.palette["danger"] if (root.selection_mode and root.selected_count) else app.palette["surface_alt"]
-                color: (1, 1, 1, 1) if (root.selection_mode and root.selected_count) else app.palette["text_muted"]
-                bold: root.selection_mode
-                font_size: "14sp"
+                text: app.language and app.t("back")
                 size_hint: (None, None)
-                size: (dp(96), dp(36))
+                size: (dp(84), dp(36))
                 pos_hint: {"center_y": 0.5}
-                # вібрацію не ставлю, її вже дає animate_press з базового правила
-                on_release: root.request_delete()
+                on_release: root.header_back()
 
-            Widget:
-                # маленький фіксований проміжок після кнопки видалити
-                size_hint_x: None
-                width: dp(6)
+            RoundedLabel:
+                # у списку "Історія аналізів", всередині сесії її дата
+                text: app.language and (root.session_title if root.in_session else app.t("history_sessions_title"))
+                bold: True
+                font_size: "17sp"
+                halign: "left"
+                valign: "middle"
+                shorten: True
+                # у режимі вибору місця менше, обрізаю з кінця, а не посередині
+                shorten_from: "right"
+                text_size: self.size
+                padding: [dp(4), 0]
 
             BoxLayout:
-                # чекбокс і слово "все" - один візуальний блок
+                # чекбокс і слово "все", видно тільки в режимі вибору
                 orientation: "horizontal"
                 size_hint: (None, None)
-                size: (dp(66), dp(36))
+                size: (dp(62) if root.selection_mode else 0, dp(36))
+                opacity: 1 if root.selection_mode else 0
+                disabled: not root.selection_mode
                 pos_hint: {"center_y": 0.5}
                 spacing: dp(6)
 
                 SelectCheckboxIndicator:
                     is_selected: root.records_count > 0 and root.selected_count == root.records_count
-                    opacity: 1 if root.has_records else 0.3
-                    disabled: not root.has_records
                     pos_hint: {"center_y": 0.5}
                     on_release: root.toggle_select_all()
 
@@ -1375,44 +1511,53 @@
                     halign: "left"
                     valign: "middle"
                     text_size: self.width, self.height
-                    padding: [dp(4), 0]
-                    disabled: not root.has_records
+                    padding: [dp(2), 0]
                     on_release: root.toggle_select_all()
 
-            Widget:
-                # гнучкий проміжок штовхає кнопку закрити до правого краю
-                size_hint_x: 1
-
-            CloseButton:
+            GhostButton:
+                text: app.language and app.t("history_delete")
+                accent_color: app.palette["danger"] if (root.selection_mode and root.selected_count) else app.palette["surface_alt"]
+                color: (1, 1, 1, 1) if (root.selection_mode and root.selected_count) else app.palette["text_muted"]
+                bold: root.selection_mode
+                font_size: "14sp"
                 size_hint: (None, None)
-                size: (dp(40), dp(40))
+                size: (dp(96), dp(36))
                 pos_hint: {"center_y": 0.5}
-                on_release: root.dismiss()
+                opacity: 1 if root.has_records else 0.4
+                disabled: not root.has_records
+                # вібрацію не ставлю, її вже дає animate_press з базового правила
+                on_release: root.request_delete()
 
         BoxLayout:
-            # рядок "Назад" і дата сесії, видно тільки всередині сесії на вузькому екрані
+            # над кадрами сесії показую запит і "відео · N кадрів" (вузька розкладка)
+            orientation: "vertical"
             size_hint_y: None
-            height: dp(40) if root.in_session else 0
+            height: (session_prompt_label.height + session_info_label.height + dp(14)) if root.in_session else 0
             opacity: 1 if root.in_session else 0
-            disabled: not root.in_session
-            padding: [dp(12), 0, dp(12), dp(4)]
-            spacing: dp(10)
-
-            GhostButton:
-                text: app.language and app.t("back")
-                size_hint: (None, None)
-                size: (dp(90), dp(34))
-                pos_hint: {"center_y": 0.5}
-                on_release: root.go_back()
+            padding: [dp(16), 0, dp(16), dp(10)]
+            spacing: dp(2)
 
             RoundedLabel:
-                text: root.session_title if root.in_session else ""
+                id: session_prompt_label
+                text: root.session_prompt if root.in_session else ""
                 bold: True
-                font_size: "14sp"
+                font_size: "16sp"
+                halign: "left"
+                valign: "top"
+                max_lines: 4
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1] if root.in_session else 0
+
+            SubtleLabel:
+                id: session_info_label
+                text: root.session_info if root.in_session else ""
                 halign: "left"
                 valign: "middle"
                 shorten: True
                 text_size: self.size
+                size_hint_y: None
+                height: dp(20) if root.in_session else 0
 
         BoxLayout:
             # область списків: ліва колонка завжди, права тільки на широкому екрані
@@ -1423,6 +1568,7 @@
                 size_hint_x: 0.42 if root.wide else 1
 
                 ScrollView:
+                    id: history_scroll
                     do_scroll_x: False
                     size_hint: (1, 1)
                     pos_hint: {'x': 0, 'y': 0}
@@ -1431,15 +1577,17 @@
                         orientation: "vertical"
                         size_hint_y: None
                         height: self.minimum_height
-                        padding: [dp(12), dp(4)]
+                        padding: [dp(12), dp(4), dp(12), dp(12)]
                         spacing: dp(8)
 
                 RoundedLabel:
-                    text: app.language and app.t("history_empty")
+                    text: root.primary_empty_text
+                    color: app.palette["text_muted"]
                     opacity: 0 if root.has_records else 1
                     pos_hint: {'center_x': 0.5, 'center_y': 0.5}
                     halign: "center"
                     valign: "middle"
+                    text_size: self.width - dp(40), None
 
             Widget:
                 # тонка лінія між колонками, тільки на широкому екрані
@@ -1461,43 +1609,32 @@
                 disabled: not root.wide
 
                 BoxLayout:
-                    # шапка правої колонки: дата сесії, видалити і "все" для кадрів
+                    # шапка правої колонки: дата сесії, "все" (у режимі вибору) і видалити
                     size_hint_y: None
-                    height: dp(52)
-                    padding: [dp(10), dp(8), dp(12), dp(6)]
+                    height: dp(48)
+                    padding: [dp(14), dp(6), dp(12), dp(4)]
                     spacing: dp(8)
 
                     RoundedLabel:
                         text: root.session_title if root.wide else ""
                         bold: True
-                        font_size: "14sp"
+                        font_size: "15sp"
                         halign: "left"
                         valign: "middle"
                         shorten: True
                         text_size: self.size
 
-                    GhostButton:
-                        text: app.language and app.t("history_delete")
-                        accent_color: app.palette["danger"] if (root.frame_selection_mode and root.frame_selected_count) else app.palette["surface_alt"]
-                        color: (1, 1, 1, 1) if (root.frame_selection_mode and root.frame_selected_count) else app.palette["text_muted"]
-                        bold: root.frame_selection_mode
-                        font_size: "14sp"
-                        size_hint: (None, None)
-                        size: (dp(96), dp(34))
-                        pos_hint: {"center_y": 0.5}
-                        on_release: root.frames_request_delete()
-
                     BoxLayout:
                         orientation: "horizontal"
                         size_hint: (None, None)
-                        size: (dp(66), dp(34))
+                        size: (dp(62) if root.frame_selection_mode else 0, dp(34))
+                        opacity: 1 if root.frame_selection_mode else 0
+                        disabled: not root.frame_selection_mode
                         pos_hint: {"center_y": 0.5}
                         spacing: dp(6)
 
                         SelectCheckboxIndicator:
                             is_selected: root.frame_records_count > 0 and root.frame_selected_count == root.frame_records_count
-                            opacity: 1 if root.has_frames else 0.3
-                            disabled: not root.has_frames
                             pos_hint: {"center_y": 0.5}
                             on_release: root.frames_toggle_select_all()
 
@@ -1511,12 +1648,56 @@
                             halign: "left"
                             valign: "middle"
                             text_size: self.width, self.height
-                            padding: [dp(4), 0]
-                            disabled: not root.has_frames
+                            padding: [dp(2), 0]
                             on_release: root.frames_toggle_select_all()
+
+                    GhostButton:
+                        text: app.language and app.t("history_delete")
+                        accent_color: app.palette["danger"] if (root.frame_selection_mode and root.frame_selected_count) else app.palette["surface_alt"]
+                        color: (1, 1, 1, 1) if (root.frame_selection_mode and root.frame_selected_count) else app.palette["text_muted"]
+                        bold: root.frame_selection_mode
+                        font_size: "14sp"
+                        size_hint: (None, None)
+                        size: (dp(96), dp(34))
+                        pos_hint: {"center_y": 0.5}
+                        opacity: 1 if root.has_frames else 0.4
+                        disabled: not root.has_frames
+                        on_release: root.frames_request_delete()
+
+                BoxLayout:
+                    # запит і "відео · N кадрів" вибраної сесії
+                    orientation: "vertical"
+                    size_hint_y: None
+                    height: (wide_prompt_label.height + wide_info_label.height + dp(12)) if (root.wide and root.session_prompt) else 0
+                    opacity: 1 if (root.wide and root.session_prompt) else 0
+                    padding: [dp(14), 0, dp(14), dp(8)]
+                    spacing: dp(2)
+
+                    RoundedLabel:
+                        id: wide_prompt_label
+                        text: root.session_prompt if root.wide else ""
+                        bold: True
+                        font_size: "15sp"
+                        halign: "left"
+                        valign: "top"
+                        max_lines: 3
+                        text_size: self.width, None
+                        size_hint_y: None
+                        height: self.texture_size[1] if (root.wide and root.session_prompt) else 0
+
+                    SubtleLabel:
+                        id: wide_info_label
+                        text: root.session_info if root.wide else ""
+                        halign: "left"
+                        valign: "middle"
+                        shorten: True
+                        text_size: self.size
+                        size_hint_y: None
+                        height: dp(20) if (root.wide and root.session_prompt) else 0
 
                 FloatLayout:
                     ScrollView:
+                        id: frames_scroll
                         do_scroll_x: False
                         size_hint: (1, 1)
                         pos_hint: {'x': 0, 'y': 0}
@@ -1525,16 +1706,18 @@
                             orientation: "vertical"
                             size_hint_y: None
                             height: self.minimum_height
-                            padding: [dp(12), dp(4)]
+                            padding: [dp(12), dp(4), dp(12), dp(12)]
                             spacing: dp(8)
 
                     RoundedLabel:
-                        # підказка, поки сесію не вибрано
-                        text: app.t("history_pick_session") if (app.language and root.wide) else ""
-                        opacity: 0 if (root.has_frames or not root.has_records) else 1
+                        # порожня сесія або підказка, поки сесію не вибрано
+                        text: root.frames_empty_text if root.wide else ""
+                        color: app.palette["text_muted"]
+                        opacity: 0 if root.has_frames else 1
                         pos_hint: {'center_x': 0.5, 'center_y': 0.5}
                         halign: "center"
                         valign: "middle"
+                        text_size: self.width - dp(40), None
 
         SubtleLabel:
             # статус експорту ("Зберігаю кадри...", "Збережено...")
@@ -1546,7 +1729,7 @@
             text_size: self.width, self.height
 
         BoxLayout:
-            # нижній ряд: "Зберегти всі" і "PDF сесії" для відкритої сесії
+            # нижній ряд: "Зберегти всі" і "PDF сесії" для відкритої сесії з кадрами
             size_hint_y: None
             height: dp(60) if root.export_visible else 0
             opacity: 1 if root.export_visible else 0
