@@ -10,14 +10,14 @@
 # =============================================================================
 
 # history_store.py (мобільна версія)
-# історія по сесіях, уся робота з диском тут (без ківі),
-# тому модуль можна імпортувати і з main.py, і з сервісу
+# історія по сесіях, уся робота з диском тут (без ківі)
 #
 # структура на диску:
 #   screenshots/
 #       20261103_190812_a1b2c3/   <- одна сесія = один аналіз
 #           meta.json             <- дані сесії і список кадрів
 #           <uuid>.jpg            <- кадри сесії
+#           thumbs/               <- мініатюри кадрів
 #       .cache_xxx/               <- тимчасовий кеш (не сесія)
 #
 # у meta.json: id, found_at, video_name, prompt, status ("running"/"done"/"failed"),
@@ -31,6 +31,11 @@ from datetime import datetime
 
 SESSION_META_FILENAME = "meta.json"
 
+# мініатюри кадрів для історії, лежать у <сесія>/thumbs/
+THUMBS_DIRNAME = "thumbs"
+THUMB_MAX_SIDE = 320
+THUMB_QUALITY = 80
+
 STATUS_RUNNING = "running"
 STATUS_DONE = "done"
 STATUS_FAILED = "failed"
@@ -39,7 +44,7 @@ STATUS_FAILED = "failed"
 # ---------- шляхи і id ----------
 
 def _is_safe_id(session_id):
-    # id стає частиною шляху, тому ніяких слешів і крапки на початку
+    # перевірка id сесії
     if not isinstance(session_id, str):
         return False
     if session_id == "":
@@ -52,7 +57,7 @@ def _is_safe_id(session_id):
 
 
 def new_session_id():
-    # за іменем теки видно час, і вони сортуються за часом
+    # айді сесії: дата, час і кусок юід
     now_text = datetime.now().strftime("%Y%m%d_%H%M%S")
     return now_text + "_" + uuid.uuid4().hex[:6]
 
@@ -69,6 +74,56 @@ def _meta_path(sdir):
     return os.path.join(sdir, SESSION_META_FILENAME)
 
 
+def thumb_path(screenshots_dir, session_id, filename):
+    # шлях до мініатюри кадру
+    name = os.path.splitext(filename)[0] + ".jpg"
+    return os.path.join(screenshots_dir, session_id, THUMBS_DIRNAME, name)
+
+
+# ---------- мініатюри ----------
+
+def make_thumb(src_path, dst_path):
+    # ф-ція мініатюри, повертаю тру якщо вийшло
+    try:
+        from PIL import Image
+    except ImportError:
+        return False
+    # тимчасовий файл
+    tmp_path = dst_path + "." + uuid.uuid4().hex[:8] + ".tmp"
+    try:
+        os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+        with Image.open(src_path) as img:
+            img.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE))
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            img.save(tmp_path, "JPEG", quality=THUMB_QUALITY)
+        os.replace(tmp_path, dst_path)
+        return True
+    except Exception as error:
+        print("Не вдалось зробити мініатюру:", error)
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        return False
+
+
+def ensure_thumb(screenshots_dir, session_id, filename):
+    # даю шлях до мініатюри, якщо її нема - роблю
+    # кликати з фонового потоку *щоб не забути*
+    if not _is_safe_id(session_id) or not filename:
+        return ""
+    dst = thumb_path(screenshots_dir, session_id, filename)
+    if os.path.exists(dst):
+        return dst
+    src = frame_path(screenshots_dir, session_id, filename)
+    if not os.path.exists(src):
+        return ""
+    if make_thumb(src, dst):
+        return dst
+    return ""
+
+
 def _list_names(screenshots_dir):
     # список імен у теці, якщо теки нема - порожній список
     try:
@@ -80,8 +135,7 @@ def _list_names(screenshots_dir):
 # ---------- читання і запис meta ----------
 
 def _atomic_write_json(path, data):
-    # пишу у тимчасовий файл і підміняю одним os.replace, щоб інтерфейс
-    # чи сервіс ніколи не побачив наполовину записаний джейсон
+    # запис джейсона через тимчасовий файл
     tmp_path = path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
@@ -94,7 +148,7 @@ def _atomic_write_json(path, data):
 
 
 def _read_meta(sdir):
-    # None якщо файлу нема, він побитий або це не словник
+    # читаю meta.json, якщо не вийшло - None
     try:
         with open(_meta_path(sdir), "r", encoding="utf-8") as f:
             meta = json.load(f)
@@ -110,7 +164,7 @@ def _read_meta(sdir):
 
 
 def _is_done(meta):
-    # сесія готова, тільки якщо мета є і статус "done"
+    # перевірка, що сесія завершена
     if meta is None:
         return False
     return meta.get("status") == STATUS_DONE
@@ -119,8 +173,7 @@ def _is_done(meta):
 # ---------- створення і завершення сесії ----------
 
 def create_session(screenshots_dir, video_name, prompt_text):
-    # створюю сесію ДО запуску аналізу, щоб пайплайн (а пізніше сервіс)
-    # писав у ту саму теку. статус "running" ховає її зі списку історії
+    # ф-ція створення сесії, статус "running"
     session_id = new_session_id()
     sdir = session_dir(screenshots_dir, session_id)
     os.makedirs(sdir, exist_ok=True)
@@ -141,7 +194,7 @@ def create_session(screenshots_dir, video_name, prompt_text):
 
 
 def update_progress(screenshots_dir, session_id, batches_done):
-    # на майбутнє (крок 5): лічильник оброблених пачок для відновлення
+    # лічильник оброблених пачок
     if not _is_safe_id(session_id):
         return
     sdir = session_dir(screenshots_dir, session_id)
@@ -153,7 +206,7 @@ def update_progress(screenshots_dir, session_id, batches_done):
 
 
 def _frames_on_disk(sdir, records):
-    # лишаю тільки ті записи, чий файл кадру реально є на диску
+    # лишаю записи, в яких файл кадру є на диску
     frames = []
     for record in records or []:
         filename = record.get("filename", "")
@@ -166,9 +219,9 @@ def _frames_on_disk(sdir, records):
 
 def finish_session(screenshots_dir, session_id, records, status=STATUS_DONE,
                    failed_batches=0, quota_hit=False):
-    # записую знайдені кадри в мета сесії і ставлю статус "done"
-    # повертаю True, якщо сесія лишилась на диску. порожню сесію
-    # (нічого не знайдено) видаляю, вона б тільки засмічувала історію
+    # ф-ція завершення сесії, статус "done"
+    # повертаю True, якщо сесія лишилась на диску
+    # порожню сесію лишаю, якщо аналіз пройшов до кінця і нічого не знайшов
     if not _is_safe_id(session_id):
         return False
     sdir = session_dir(screenshots_dir, session_id)
@@ -178,7 +231,13 @@ def finish_session(screenshots_dir, session_id, records, status=STATUS_DONE,
         return False
 
     frames = _frames_on_disk(sdir, records)
-    if len(frames) == 0:
+    nothing_found = (
+        status == STATUS_DONE
+        and len(records or []) == 0
+        and int(failed_batches or 0) == 0
+        and not quota_hit
+    )
+    if len(frames) == 0 and not nothing_found:
         shutil.rmtree(sdir, ignore_errors=True)
         return False
 
@@ -206,7 +265,7 @@ def load_session(screenshots_dir, session_id):
 
 
 def load_sessions(screenshots_dir):
-    # усі завершені сесії, найновіші зверху. биті і незавершені пропускаю
+    # усі завершені сесії, нові зверху
     sessions = []
     for name in _list_names(screenshots_dir):
         if name.startswith(".") or not _is_safe_id(name):
@@ -232,18 +291,24 @@ def delete_session(screenshots_dir, session_id):
 
 
 def _remove_frame_file(sdir, record):
-    # видаляю файл кадру, помилки ігнорую
-    filename = record.get("filename", "")
+    # видаляю файл кадру
+    filename =  record.get("filename", "")
     if filename == "":
         return
     try:
         os.remove(os.path.join(sdir, filename))
     except OSError:
         pass
+    # мініатюру теж видаляю
+    thumb_name = os.path.splitext(filename)[0] + ".jpg"
+    try:
+        os.remove(os.path.join(sdir, THUMBS_DIRNAME, thumb_name))
+    except OSError:
+        pass
 
 
 def delete_frames(screenshots_dir, session_id, frame_ids):
-    # видаляю позначені кадри сесії. якщо кадрів не лишилось, видаляю й сесію
+    # видаляю позначені кадри, без кадрів видаляю й сесію
     # повертаю скільки кадрів лишилось
     if not _is_safe_id(session_id):
         return 0
@@ -274,9 +339,7 @@ def delete_frames(screenshots_dir, session_id, frame_ids):
 # ---------- очистка ----------
 
 def cleanup_legacy(screenshots_dir):
-    # одноразова очистка старої плоскої історії: кадри і meta.json лежали
-    # прямо в screenshots/. у нову структуру їх не переношу (так і домовились),
-    # тому прибираю всі файли в корені. теки (сесії, кеш) не чіпаю
+    # чистка старої плоскої історії: файли в корені screenshots/
     for name in _list_names(screenshots_dir):
         path = os.path.join(screenshots_dir, name)
         try:
@@ -287,10 +350,8 @@ def cleanup_legacy(screenshots_dir):
 
 
 def cleanup_stale_sessions(screenshots_dir):
-    # на старті прибираю теки сесій, які лишились від убитого аналізу
-    # ("running", без meta.json чи з побитим). теки з крапкою (.cache_) не чіпаю,
-    # їх чистить cleanup_cache_folders у main.py
-    # (коли буде фоновий сервіс, "running" тут треба буде не видаляти, а відновлювати)
+    # на старті прибираю незавершені і биті сесії
+    # теки .cache_ чистить cleanup_cache_folders у main.py *щоб не забути*
     for name in _list_names(screenshots_dir):
         if name.startswith("."):
             continue
