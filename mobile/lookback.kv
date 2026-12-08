@@ -1242,7 +1242,7 @@
             joint: "round"
 
 <HistoryThumb@Widget>:
-    # мініатюра кадру в історії; поки картинки нема, малюю заглушку-камеру
+    # мініатюра кадру в історії, без картинки - заглушка
     source: ""
     canvas.before:
         Color:
@@ -1308,12 +1308,11 @@
         pos_hint: {"center_y": 0.5}
 
     BoxLayout:
-        # висоти тут фіксовані: size_hint_y 0 ківі вважає не нулем, а "без підказки",
-        # і тоді рядок брав 100px і текст вилазив у сусідню картку *щоб не забути*
+        # тексти картки, висоти фіксовані *щоб не забути*
         orientation: "vertical"
 
         RoundedLabel:
-            # запит до 2 рядків, далі обрізаю (сам текст уже скорочений у main.py)
+            # запит до 2 рядків
             text: root.prompt_text
             bold: True
             font_size: "15sp"
@@ -1325,7 +1324,7 @@
             height: min(self.texture_size[1], dp(40))
 
         Widget:
-            # проміжок, щоб дата і відео були внизу картки
+            # проміжок
 
         SubtleLabel:
             text: root.info_text
@@ -1352,10 +1351,8 @@
         opacity: 1 if root.selection_mode else 0
         size_hint_x: None
         pos_hint: {"center_y": 0.5}
-        # 26, як у базовому правилі, щоб квадратик скрізь був однаковий
         width: dp(26) if root.selection_mode else 0
-        # індикатор сам кнопка і перехоплював би дотик,
-        # тому прокидаю його on_release назад на картку, не забути
+        # тап по квадратику = тап по картці
         on_release: root.dispatch("on_release")
 
 <FrameRow>:
@@ -1423,20 +1420,19 @@
         on_release: root.dispatch("on_release")
 
 <HistoryModal>:
-    # історія по сесіях, дві розкладки (прапорець wide):
-    # вузька (телефон): на весь екран з safe area, список сесій по днях,
-    #   тап відкриває сесію з кадрами
-    # широка (планшет, ландшафт): вікно по центру, сесії зліва, кадри справа
+    # історія по сесіях
+    # телефон: на весь екран, сесії по днях
+    # планшет (wide): вікно по центру, сесії зліва, кадри справа
     wide: Window.width >= dp(600)
     size_hint: (None, 0.92) if self.wide else (1, 1)
-    # ширину обмежую, щоб на планшеті вікно не розтягувалось на весь екран
+    # максимальна ширина на планшеті
     width: min(Window.width * 0.92, dp(960))
     background_color: 0, 0, 0, 0
     pos_hint: {'center_x': 0.5, 'center_y': 0.5}
 
     BoxLayout:
         orientation: "vertical"
-        # на телефоні відступаю від вирізу і системних панелей
+        # відступи від вирізу на телефоні
         padding: [0, 0, 0, 0] if root.wide else [app.safe_left, app.safe_top, app.safe_right, app.safe_bottom]
         canvas.before:
             Color:
@@ -1481,13 +1477,13 @@
                 halign: "left"
                 valign: "middle"
                 shorten: True
-                # у режимі вибору місця менше, обрізаю з кінця, а не посередині
+                # обрізаю з кінця
                 shorten_from: "right"
                 text_size: self.size
                 padding: [dp(4), 0]
 
             BoxLayout:
-                # чекбокс і слово "все", видно тільки в режимі вибору
+                # чекбокс "все" для режиму вибору
                 orientation: "horizontal"
                 size_hint: (None, None)
                 size: (dp(62) if root.selection_mode else 0, dp(36))
@@ -1525,11 +1521,10 @@
                 pos_hint: {"center_y": 0.5}
                 opacity: 1 if root.has_records else 0.4
                 disabled: not root.has_records
-                # вібрацію не ставлю, її вже дає animate_press з базового правила
                 on_release: root.request_delete()
 
         BoxLayout:
-            # над кадрами сесії показую запит і "відео · N кадрів" (вузька розкладка)
+            # запит і "відео · N кадрів" над кадрами сесії
             orientation: "vertical"
             size_hint_y: None
             height: (session_prompt_label.height + session_info_label.height + dp(14)) if root.in_session else 0
@@ -1560,11 +1555,11 @@
                 height: dp(20) if root.in_session else 0
 
         BoxLayout:
-            # область списків: ліва колонка завжди, права тільки на широкому екрані
+            # списки: ліва колонка і права (на планшеті)
             orientation: "horizontal"
 
             FloatLayout:
-                # ліва колонка: сесії (або кадри відкритої сесії на вузькому екрані)
+                # ліва колонка: сесії або кадри сесії
                 size_hint_x: 0.42 if root.wide else 1
 
                 ScrollView:
@@ -1590,7 +1585,7 @@
                     text_size: self.width - dp(40), None
 
             Widget:
-                # тонка лінія між колонками, тільки на широкому екрані
+                # лінія між колонками
                 size_hint_x: None
                 width: dp(1) if root.wide else 0
                 opacity: 1 if root.wide else 0
@@ -1602,7 +1597,7 @@
                         size: self.size
 
             BoxLayout:
-                # права колонка: кадри вибраної сесії (на вузькому екрані ширина 0)
+                # права колонка: кадри вибраної сесії
                 orientation: "vertical"
                 size_hint_x: 0.58 if root.wide else 0
                 opacity: 1 if root.wide else 0
@@ -1710,7 +1705,7 @@
                             spacing: dp(8)
 
                     RoundedLabel:
-                        # порожня сесія або підказка, поки сесію не вибрано
+                        # текст порожньої сесії або підказка
                         text: root.frames_empty_text if root.wide else ""
                         color: app.palette["text_muted"]
                         opacity: 0 if root.has_frames else 1
@@ -1729,7 +1724,7 @@
             text_size: self.width, self.height
 
         BoxLayout:
-            # нижній ряд: "Зберегти всі" і "PDF сесії" для відкритої сесії з кадрами
+            # нижній ряд: "Зберегти всі" і "пдф сесії"
             size_hint_y: None
             height: dp(60) if root.export_visible else 0
             opacity: 1 if root.export_visible else 0
