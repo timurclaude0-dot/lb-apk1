@@ -12,7 +12,7 @@
 """
 analysis_pipeline.py (мобільна версія)
 
-вся робота аналізу в одному місці, щоб main.py лишався тільки інтерфейсом.
+вся робота аналізу в одному місці.
 
 схема:
 1. нарізка йде в окремому потоці і кладе кадри в чергу
@@ -35,6 +35,7 @@ import uuid
 from datetime import datetime
 
 import gemini_tools
+import perf_log
 import thermal_guard
 from video_tools import extract_frames, grab_screenshots_batch, format_time
 
@@ -44,16 +45,16 @@ CUT_STATUS_EVERY_FRAMES = 5
 # прогрес оновлюю не частіше цього (3-4 рази на секунду)
 PROGRESS_MIN_INTERVAL_SEC = 0.28
 
-# джеміні працює шматками по стільки пачок, після кожного шматка пишу чекпойнт
+# джеміні працює шматками по стільки пачок, після кожного шматка чекпойнт
 CHUNK_BATCHES = 3
 
-# наскільки може відрізнятись час кадру при повторній нарізці (сек), щоб чекпойнт був дійсним
+# допуск часу кадру для чекпойнта (сек)
 ANCHOR_TOLERANCE_SEC = 0.05
 
 
 class ChunkCheckpoint:
-    # прогрес аналізу по шматках. тут у пам'яті, service.py робить підклас,
-    # який у persist() пише файл. frame_number тут уже глобальний (по всьому відео)
+    # прогрес аналізу по шматках, service.py робить підклас з persist()
+    # frame_number тут глобальний (по всьому відео)
     def __init__(self):
         self.reset(persist=False)
 
@@ -96,7 +97,7 @@ class ChunkCheckpoint:
 
 
 def _put_to_queue(target_queue, item, should_stop):
-    # кладу в чергу, але стоп не повинен висіти на повній черзі
+    # кладу в чергу з перевіркою стопу
     while True:
         try:
             target_queue.put(item, timeout=0.3)
@@ -109,7 +110,7 @@ def _put_to_queue(target_queue, item, should_stop):
 def _save_screenshots(video_path, matches, frames, frames_dir, is_cancelled, pending):
     # ф-ція скріншотів, не забути її
     # беру з кешу повних кадрів, а якщо там нема - читаю з відео
-    # у pending пишу (знахідка, час, ім'я файлу, шлях), воно потрібне ще й для прибирання
+    # у pending пишу (знахідка, час, ім'я файлу, шлях)
     to_grab = []
     used_frames = set()
 
@@ -180,8 +181,8 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
     # model_name - модель джеміні (одна на всі режими)
     # cache_root - де робити тимчасову теку повних кадрів (за замовчуванням screenshots_dir)
     # checkpoint - ChunkCheckpoint: звідки продовжити і куди писати прогрес
-    # session_factory() - створює сесію історії і віддає її теку, викликаю тільки
-    #   перед скріншотами, щоб вбитий аналіз не лишав порожніх сесій
+    # session_factory() - створює сесію історії і віддає її теку,
+    # викликаю перед скріншотами
     #
     # повертаю (results, history_records, failed_batches, quota_hit)
     # quota_hit = тру, якщо аналіз урвався через добовий ліміт (звіт неповний)
@@ -189,8 +190,11 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
     full_res_dir = os.path.join(cache_root or screenshots_dir, ".cache_" + uuid.uuid4().hex)
     os.makedirs(full_res_dir, exist_ok=True)
 
-    # готові кадри лягають у теку сесії, якщо її ще не дали,
-    # її створить session_factory перед скріншотами
+    # заміри часу для логу
+    perf_log.reset()
+    run_started = time.monotonic()
+
+    # теку сесії створює session_factory перед скріншотами
     frames_dir = session_dir
     if frames_dir:
         os.makedirs(frames_dir, exist_ok=True)
@@ -199,13 +203,13 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
         checkpoint = ChunkCheckpoint()
 
     frames = []
-    # черга обмежена: коли аналіз не встигає, нарізка чекає, а не гріє процесор
+    # черга обмежена
     frame_queue = queue.Queue(maxsize=gemini_tools.BATCH_SIZE * 2)
-    stop_event = threading.Event()   # зупиняє нарізку, якщо джеміні впав або віддав частковий звіт
+    stop_event = threading.Event()  # стоп нарізки
     state = {"cut": 0.0, "done_frames": checkpoint.frames_done, "best": 0.0,
              "last_status": None, "last_push": 0.0}
 
-    # продовження: перші skip кадрів уже проаналізовані, у чергу їх не кладу
+    # продовження: перші skip кадрів уже проаналізовані, у чергу не кладу
     # (якщо аналіз у чекпойнті вже завершений, не кладу взагалі нічого)
     skip = {"count": 10 ** 9 if checkpoint.complete else max(0, checkpoint.frames_done)}
 
@@ -213,7 +217,7 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
         return is_cancelled() or stop_event.is_set()
 
     def push_progress():
-        # нарізка і аналіз разом дають до 90%, назад бар не повертаю
+        # нарізка і аналіз разом дають до 90%
         if state["cut"] >= 1.0:
             total = max(1, len(frames))
         else:
@@ -257,8 +261,7 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
 
         if count <= skip["count"]:
             # ці кадри проаналізовані в минулому запуску, у чергу не кладу
-            # але на останньому з них звіряю час: якщо нарізка вийшла іншою,
-            # чекпойнт недійсний, тоді аналізую все заново
+            # на останньому з них звіряю час, не збігся - аналізую все заново
             if (count == checkpoint.frames_done and checkpoint.anchor_ts is not None
                     and abs(frame["timestamp_sec"] - checkpoint.anchor_ts) > ANCHOR_TOLERANCE_SEC):
                 checkpoint.reset()
@@ -266,7 +269,9 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
                 for old_frame in list(frames):
                     _put_to_queue(frame_queue, old_frame, should_stop)
         else:
+            wait_started = time.monotonic()
             _put_to_queue(frame_queue, frame, should_stop)
+            perf_log.since("queue_wait", wait_started)
 
         # перший кадр і потім кожен п'ятий
         if count == 1 or count % CUT_STATUS_EVERY_FRAMES == 0:
@@ -306,12 +311,13 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
                 is_cancelled=should_stop, full_res_dir=full_res_dir, on_frame_ready=on_frame_ready,
                 guard=guard,
             )
-            # нарізка дійшла до кінця сама, ставлю 100% на випадок якщо не прийшло рівно 1.0
+            # нарізка дійшла до кінця, ставлю 100%
+            state["cut_end"] = time.monotonic()
             if not should_stop():
                 state["cut"] = 1.0
                 refresh_status()
         except Exception as error:  # noqa: BLE001
-            # помилку віддаю в чергу, джеміні-частина підніме її нагору
+            # помилку віддаю в чергу
             _put_to_queue(frame_queue, error, should_stop)
         finally:
             _put_to_queue(frame_queue, gemini_tools.STREAM_END, should_stop)
@@ -329,7 +335,7 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
                     return None
 
     def anchor_for(count):
-        # час останнього проаналізованого кадру, по ньому перевіряю чекпойнт
+        # час останнього проаналізованого кадру
         if 0 < count <= len(frames):
             return frames[count - 1]["timestamp_sec"]
         return None
@@ -392,13 +398,10 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
 
     def analyze_in_chunks():
         # джеміні працює шматками, після кожного повного шматка пишу чекпойнт
-        # вбитий шматок робиться наново
         while not should_stop():
             if checkpoint.complete:
-                # аналіз завершений (минулим запуском, кінцем потоку або добовим лімітом):
-                # чекаю тільки поки нарізка дасть усі проаналізовані кадри,
-                # їх час потрібен для скріншотів. кінця нарізки НЕ чекаю:
-                # після ліміту вона стоїть на повній черзі, і чекання зависло б
+                # аналіз завершений: чекаю, поки нарізка дасть усі проаналізовані кадри
+                # (їх час для скріншотів), кінця нарізки не чекаю *щоб не забути*
                 if len(frames) >= checkpoint.frames_done or not extraction_thread.is_alive():
                     break
                 time.sleep(0.2)
@@ -425,21 +428,19 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
         return result
 
     pending = []             # (знахідка, час, ім'я файлу, шлях)
-    finished_ok = False      # стане тру тільки на успішному кінці
+    finished_ok = False  # тру на успішному кінці
     try:
         try:
             matches = analyze_in_chunks()
         finally:
-            # нарізка далі не потрібна: усе готово, помилка, частковий звіт або скасування
-            # без цього join чекав би кінця нарізки
+            # зупиняю нарізку
             stop_event.set()
             extraction_thread.join()
 
         if is_cancelled():
             return None
 
-        # відео відкрилось, а кадрів нуль: кодек не підтримується або файл битий
-        # без цієї перевірки було б "Нічого не знайдено", хоч відео не прочиталось
+        # відео відкрилось, а кадрів нуль - помилка
         if not frames:
             raise gemini_tools.GeminiApiError("не вдалось прочитати кадри з відео", kind="video_unreadable")
 
@@ -453,7 +454,7 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
 
         _save_screenshots(video_path, matches, frames, frames_dir, is_cancelled, pending)
         if is_cancelled():
-            return None   # файли приберуться у finally
+            return None  # файли прибере finally
 
         results, history_records = _build_results(pending, os.path.basename(video_path))
         finished_ok = True
@@ -462,8 +463,13 @@ def run_analysis(video_path, prompt_text, language, max_frames, thinking_level, 
         stop_event.set()
         extraction_thread.join()
         shutil.rmtree(full_res_dir, ignore_errors=True)
+        # підсумок замірів
+        now = time.monotonic()
+        cut_end = state.get("cut_end") or now
+        perf_log.report("аналіз", "всього=%.1fс нарізка=%.1fс після нарізки=%.1fс кадрів=%d"
+                        % (now - run_started, cut_end - run_started, now - cut_end, len(frames)))
         if not finished_ok:
-            # скасування або помилка: прибираю скріншоти, які встигли лягти на диск
+            # скасування або помилка: прибираю скріншоти
             for _match, _ts, _name, path in pending:
                 try:
                     os.remove(path)

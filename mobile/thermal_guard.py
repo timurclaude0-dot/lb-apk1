@@ -11,10 +11,10 @@
 
 # thermal_guard.py - захист від перегріву телефона (крок 6)
 # 1. температура батареї через ACTION_BATTERY_CHANGED, опитую раз на кілька секунд
-# 2. ThermalGuard: стани ok / slow / pause із запасом (гістерезис), щоб не блимало
+# 2. ThermalGuard: стани ok / slow / pause з гістерезисом
 # 3. перевірка мобільної мережі (потрібен ACCESS_NETWORK_STATE)
-# 4. тексти для статусів (ua/en), щоб не чіпати localization.py
-# пороги підібрати на справжньому телефоні, вони в константах нижче
+# 4. тексти для статусів (ua/en)
+# пороги в константах нижче
 
 import os
 import threading
@@ -25,13 +25,13 @@ import time
 BATTERY_SLOW_TEMP_C = 38.0         # з цієї температури працюю повільніше
 BATTERY_PAUSE_TEMP_C = 42.0        # з цієї температури пауза з повідомленням
 BATTERY_RESUME_TEMP_C = 40.0       # з паузи виходжу, коли охололо до цього
-BATTERY_HYSTERESIS_C = 1.0         # запас, щоб slow -> ok не блимало
+BATTERY_HYSTERESIS_C = 1.0         # запас для slow -> ok
 BATTERY_POLL_INTERVAL_SEC = 3.0    # датчик читаю не частіше цього
 
 SLOW_FRAME_DELAY_SEC = 0.15        # пауза на кожен кадр у стані slow
 BATCH_PAUSE_SEC = 0.4              # пауза після кожної пачки (стан ok)
 BATCH_PAUSE_SLOW_MULTIPLIER = 3.0  # у стані slow пауза між пачками довша в стільки разів
-MAX_PAUSE_SEC = 600.0              # довше за це в паузі не стою (датчик завис або зарядка)
+MAX_PAUSE_SEC = 600.0              # максимум у паузі
 PAUSE_OVERRIDE_SEC = 120.0         # після MAX_PAUSE_SEC стільки тримаю slow, а не pause
 
 # нижче цієї температури зі slow повертаюсь в ok
@@ -88,8 +88,8 @@ def read_battery_temp_c():
 
 
 def is_mobile_network():
-    # True, якщо зараз активна саме мобільна мережа (не вайфай і не ethernet)
-    # при будь-якій помилці вважаю, що це не мобільна
+    # True, якщо зараз мобільна мережа (не вайфай і не езернет)
+    # при помилці - не мобільна
     if not _is_android():
         return False
     try:
@@ -115,6 +115,15 @@ def is_mobile_network():
 
 # ---------- очікування ----------
 
+def _perf(name, started):
+    # заміри для логу, якщо perf_log нема - нічого не пишу
+    try:
+        import perf_log
+        perf_log.since(name, started)
+    except Exception:
+        pass
+
+
 def _stopped(is_cancelled):
     # is_cancelled може бути None, тоді стопу нема
     if is_cancelled is None:
@@ -123,7 +132,7 @@ def _stopped(is_cancelled):
 
 
 def _sleep_cancellable(seconds, is_cancelled):
-    # сплю шматочками по 0.2 с, щоб можна було швидко зупинитись
+    # сплю шматочками по 0.2 с
     end = time.monotonic() + seconds
     while True:
         left = end - time.monotonic()
@@ -190,7 +199,7 @@ class ThermalGuard:
         return now - self._last_poll >= BATTERY_POLL_INTERVAL_SEC
 
     def _call_on_state(self, new_state, temp):
-        # викликаю поза локом, щоб не було дедлока
+        # викликаю поза локом
         if self._on_state is None:
             return
         try:
@@ -233,29 +242,39 @@ class ThermalGuard:
     def wait_if_hot(self, is_cancelled=None):
         # стою, поки стан pause. стоп і MAX_PAUSE_SEC виводять з очікування
         started = time.monotonic()
-        while self.state() == STATE_PAUSE:
-            if _stopped(is_cancelled):
-                return
-            if time.monotonic() - started > MAX_PAUSE_SEC:
-                self._give_up_pause()
-                return
-            _sleep_cancellable(1.0, is_cancelled)
+        paused = False
+        try:
+            while self.state() == STATE_PAUSE:
+                paused = True
+                if _stopped(is_cancelled):
+                    return
+                if time.monotonic() - started > MAX_PAUSE_SEC:
+                    self._give_up_pause()
+                    return
+                _sleep_cancellable(1.0, is_cancelled)
+        finally:
+            if paused:
+                _perf("thermal_pause", started)
 
     def throttle(self, is_cancelled=None):
         # викликати з нарізки на кожен кадр: пауза, якщо гаряче, і гальмо, якщо тепло
         self.wait_if_hot(is_cancelled)
         if self.state() == STATE_SLOW:
+            started = time.monotonic()
             _sleep_cancellable(SLOW_FRAME_DELAY_SEC, is_cancelled)
+            _perf("thermal_slow", started)
 
     def batch_pause(self, is_cancelled=None):
         # пауза між пачками, довша, коли тепло
         pause = BATCH_PAUSE_SEC
         if self.state() == STATE_SLOW:
             pause = pause * BATCH_PAUSE_SLOW_MULTIPLIER
+        started = time.monotonic()
         _sleep_cancellable(pause, is_cancelled)
+        _perf("batch_pause", started)
 
 
-# ---------- тексти (щоб не залежати від localization.py) ----------
+# ---------- тексти ----------
 
 _TEXTS = {
     "thermal_slow": {

@@ -30,7 +30,7 @@ __license__ = "Усі права захищено; див. файл LICENSE"
 
 import os
 
-# сервіс не має вікна й аргументів командного рядка, ківі не повинен їх розбирати
+# ківі не розбирає аргументи в сервісі
 os.environ.setdefault("KIVY_NO_ARGS", "1")
 
 import json
@@ -71,7 +71,7 @@ HEARTBEAT_SEC = 5.0          # як часто сервіс "подає голо
 STALE_AFTER_SEC = 30.0       # скільки без серцебиття, щоб вважати сервіс мертвим
 STATUS_MIN_INTERVAL_SEC = 0.25
 WATCH_INTERVAL_SEC = 0.5     # як часто сервіс дивиться на cancel.flag і fgs_timeout.flag
-# андроїд 15 дає датасінк ~6 год на добу, свій запобіжник ставлю трохи раніше
+# свій ліміт фонової роботи (андроїд 15 дає датасінк ~6 год на добу)
 SOFT_LIMIT_SEC = 5.5 * 3600
 # скільки секунд даю старому процесу сервісу померти перед повторним стартом
 RESTART_GUARD_SEC = 4.0
@@ -79,19 +79,28 @@ RESTART_GUARD_SEC = 4.0
 # тру, якщо ми на андроїд (там є ця змінна)
 RUNS_IN_SERVICE = os.environ.get("ANDROID_ARGUMENT") is not None
 
-# ---------- тексти (щоб сервіс не залежав від localization.py) ----------
+# ---------- тексти ----------
 
 TEXTS = {
     "ua": {
         "title": "LookBack",
         "running": "Аналіз відео триває",
         "progress": "Аналіз відео: {pct}%",
-        "done_title": "Звіт готовий",
-        "done_text": "Знайдено моментів: {count}. Натисніть, щоб переглянути.",
-        "failed_title": "Аналіз не завершено",
-        "failed_text": "Сталася помилка. Відкрийте застосунок, щоб продовжити.",
-        "timeout_title": "Аналіз призупинено",
-        "timeout_text": "Android обмежує фонову роботу в часі. Відкрийте застосунок, щоб продовжити.",
+        "done_title": "Аналіз завершено",
+        "done_partial_title": "Аналіз завершено частково",
+        "done_text": "Знайдено моментів: {count}",
+        "done_nothing_text": "За запитом нічого не знайдено",
+        "stopped_title": "Аналіз зупинено",
+        "reason_network": "Немає інтернету",
+        "reason_timeout": "Сервер не відповів вчасно",
+        "reason_rate_limit": "Забагато запитів до Gemini",
+        "reason_quota_daily": "Вичерпано добовий ліміт Gemini",
+        "reason_invalid_key": "Проблема з API-ключем",
+        "reason_missing_key": "Немає API-ключа",
+        "reason_server": "Gemini тимчасово недоступний",
+        "reason_blocked": "Gemini відмовився аналізувати кадри",
+        "reason_android_timeout": "Android обмежив фонову роботу",
+        "reason_unknown": "Сталася помилка",
         "channel_progress": "Хід аналізу",
         "channel_result": "Результат аналізу",
         "service_died": "Фоновий аналіз несподівано зупинився.",
@@ -103,12 +112,21 @@ TEXTS = {
         "title": "LookBack",
         "running": "Video analysis in progress",
         "progress": "Analyzing video: {pct}%",
-        "done_title": "Report ready",
-        "done_text": "Moments found: {count}. Tap to view.",
-        "failed_title": "Analysis did not finish",
-        "failed_text": "An error occurred. Open the app to continue.",
-        "timeout_title": "Analysis paused",
-        "timeout_text": "Android limits background work time. Open the app to continue.",
+        "done_title": "Analysis complete",
+        "done_partial_title": "Analysis partly complete",
+        "done_text": "Moments found: {count}",
+        "done_nothing_text": "Nothing found for your query",
+        "stopped_title": "Analysis stopped",
+        "reason_network": "No internet connection",
+        "reason_timeout": "The server didn't respond in time",
+        "reason_rate_limit": "Too many requests to Gemini",
+        "reason_quota_daily": "Daily Gemini limit used up",
+        "reason_invalid_key": "Problem with the API key",
+        "reason_missing_key": "No API key",
+        "reason_server": "Gemini is temporarily unavailable",
+        "reason_blocked": "Gemini refused to analyze the frames",
+        "reason_android_timeout": "Android limited background work",
+        "reason_unknown": "Something went wrong",
         "channel_progress": "Analysis progress",
         "channel_result": "Analysis result",
         "service_died": "Background analysis stopped unexpectedly.",
@@ -169,8 +187,7 @@ def _write_json_file(path, data):
 
 
 def atomic_write_json(path, data):
-    # пишу у тимчасовий файл у тій самій теці, потім os.replace (атомарно на одній
-    # файловій системі). читач бачить або старий файл, або новий, але ніколи половину
+    # пишу у тимчасовий файл, потім os.replace
     tmp_path = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
     try:
         _write_json_file(tmp_path, data)
@@ -182,7 +199,7 @@ def atomic_write_json(path, data):
 
 
 def read_json(path, default=None):
-    # нема файлу, битий джейсон, не словник: віддаю default, а не падаю
+    # нема файлу або битий джейсон - віддаю default
     try:
         with open(path, "r", encoding="utf-8") as handle:
             data = json.load(handle)
@@ -351,7 +368,7 @@ def _start_android_service(job_dir):
     Service = autoclass(SERVICE_CLASS)
     title = ui_text("title", language)
     text = ui_text("running", language)
-    # "" = стандартна іконка застосунку в сповіщенні п4а (потім замінюю своєю)
+    # "" = стандартна іконка в сповіщенні
     Service.start(PythonActivity.mActivity, "", title, text, job_dir)
 
 
@@ -451,7 +468,7 @@ class StatusWriter:
 # ---------- чекпойнт по пачках ----------
 
 def _video_fingerprint(job):
-    # по цьому відбитку розумію, що це те саме відео і той самий запит
+    # відбиток відео і запиту для чекпойнта
     path = job.get("video_path") or ""
     try:
         info = os.stat(path)
@@ -472,7 +489,7 @@ def _video_fingerprint(job):
 
 
 def make_checkpoint(job_dir, job):
-    # імпорт тут, а не вгорі, щоб main.py не тягнув пайплайн, коли йому треба тільки протокол
+    # імпорт пайплайна тут, а не вгорі
     import analysis_pipeline
 
     class FileCheckpoint(analysis_pipeline.ChunkCheckpoint):
@@ -496,7 +513,7 @@ def make_checkpoint(job_dir, job):
     return FileCheckpoint()
 
 
-# ---------- лог у файл (у логкат теж, через print) ----------
+# ---------- лог у файл і в логкат ----------
 
 _log_path = None
 
@@ -526,21 +543,124 @@ def _start_log(job_dir):
         pass
 
 
-# ---------- сповіщення (тільки андроїд, помилки сповіщень ніколи не валять аналіз) ----------
+# ---------- сповіщення (тільки андроїд) ----------
 
+# тихий канал для прогресу
 PROGRESS_CHANNEL_ID = "lookback_progress"
-RESULT_CHANNEL_ID = "lookback_result"
-# п4а ставить форграунд-сповіщення з id = номер сервісу (у нас один сервіс, тому 1)
-# те саме id, щоб мій текст із прогресом замінив його, а не плодив друге
+# канал результату з високою важливістю, старий айді не брати
+RESULT_CHANNEL_ID = "lookback_result_v2"
+# старі канали, які видаляю
+OLD_CHANNEL_IDS = ["lookback_result"]
+# те саме айді, що й у форграунд-сповіщення п4а
 PROGRESS_NOTIFICATION_ID = 1
-RESULT_NOTIFICATION_ID = 2
+# окреме айді для результату
+RESULT_NOTIFICATION_ID = 1001
+# біла іконка, її кладе p4a_hook.py в res/drawable
+RESULT_ICON_NAME = "ic_stat_lookback"
+ACCENT_COLOR = "#2F6FD0"
+
+
+def _notification_manager(ctx):
+    from jnius import autoclass, cast
+    Context = autoclass("android.content.Context")
+    manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+    return cast("android.app.NotificationManager", manager)
+
+
+def _sdk():
+    from jnius import autoclass
+    return autoclass("android.os.Build$VERSION").SDK_INT
+
+
+def make_channels(ctx, language):
+    # ф-ція створення каналів, не забути її
+    # канали є тільки з андроїд 8 (сдк 26)
+    if _sdk() < 26:
+        return
+    from jnius import autoclass
+    NotificationChannel = autoclass("android.app.NotificationChannel")
+    NotificationManager = autoclass("android.app.NotificationManager")
+    Notification = autoclass("android.app.Notification")
+    JString = autoclass("java.lang.String")
+    nm = _notification_manager(ctx)
+
+    # прогрес: тихо, без звуку і без спливання
+    progress = NotificationChannel(
+        PROGRESS_CHANNEL_ID, JString(ui_text("channel_progress", language)),
+        NotificationManager.IMPORTANCE_LOW)
+    progress.setShowBadge(False)
+    progress.setSound(None, None)
+    progress.enableVibration(False)
+    nm.createNotificationChannel(progress)
+
+    # результат: спливає, системний звук і вібрація
+    result = NotificationChannel(
+        RESULT_CHANNEL_ID, JString(ui_text("channel_result", language)),
+        NotificationManager.IMPORTANCE_HIGH)
+    result.enableVibration(True)
+    result.setShowBadge(True)
+    result.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE)
+    nm.createNotificationChannel(result)
+
+    # старий канал результату більше не потрібен
+    for old_id in OLD_CHANNEL_IDS:
+        try:
+            nm.deleteNotificationChannel(old_id)
+        except Exception:
+            pass
+
+
+def _app_context():
+    from jnius import autoclass
+    return autoclass("org.kivy.android.PythonActivity").mActivity
+
+
+def notifications_blocked(language):
+    # тру, якщо сповіщення LookBack або канал результату вимкнені (для main.py)
+    if not RUNS_IN_SERVICE:
+        return False
+    try:
+        ctx = _app_context()
+        make_channels(ctx, language)
+        nm = _notification_manager(ctx)
+        if not nm.areNotificationsEnabled():
+            return True
+        return result_channel_blocked()
+    except Exception:
+        return False
+
+
+def result_channel_blocked():
+    # тру, якщо вимкнений канал результату
+    if not RUNS_IN_SERVICE:
+        return False
+    try:
+        if _sdk() < 26:
+            return False
+        nm = _notification_manager(_app_context())
+        channel = nm.getNotificationChannel(RESULT_CHANNEL_ID)
+        # 0 = IMPORTANCE_NONE, канал вимкнений
+        return channel is not None and channel.getImportance() == 0
+    except Exception:
+        return False
+
+
+def cancel_result_notification():
+    # прибираю сповіщення результату, коли звіт уже на екрані (для main.py)
+    if not RUNS_IN_SERVICE:
+        return
+    try:
+        _notification_manager(_app_context()).cancel(RESULT_NOTIFICATION_ID)
+    except Exception:
+        pass
 
 
 class Notifier:
-    def __init__(self, language, vibration):
+    def __init__(self, language):
         self.language = language
-        self.vibration = vibration or {}
         self.ok = False
+        self.finished = False
+        self.lock = threading.Lock()
         self._last_percent = -1
         self._last_time = 0.0
         if not RUNS_IN_SERVICE:
@@ -552,7 +672,7 @@ class Notifier:
             log("notifier init failed:\n" + traceback.format_exc())
 
     def _setup_android(self):
-        # беру все потрібне з джави. якщо контексту нема, ok лишається False
+        # беру все потрібне з джави
         from jnius import autoclass, cast
         self.autoclass = autoclass
         self.cast = cast
@@ -560,55 +680,47 @@ class Notifier:
         self.ctx = PythonService.mService
         if self.ctx is None:
             raise RuntimeError("no service context")
-        Context = autoclass("android.content.Context")
-        manager = self.ctx.getSystemService(Context.NOTIFICATION_SERVICE)
-        self.nm = cast("android.app.NotificationManager", manager)
-        self.sdk = autoclass("android.os.Build$VERSION").SDK_INT
-        self._make_channels()
+        self.nm = _notification_manager(self.ctx)
+        self.sdk = _sdk()
+        make_channels(self.ctx, self.language)
 
     def _t(self, key, **kwargs):
         return ui_text(key, self.language, **kwargs)
 
-    def _make_channels(self):
-        # канали потрібні тільки з андроїд 8 (sdk 26)
-        if self.sdk < 26:
-            return
-        NotificationChannel = self.autoclass("android.app.NotificationChannel")
-        NotificationManager = self.autoclass("android.app.NotificationManager")
-        JString = self.autoclass("java.lang.String")
-
-        progress = NotificationChannel(
-            PROGRESS_CHANNEL_ID, JString(self._t("channel_progress")),
-            NotificationManager.IMPORTANCE_LOW)
-        progress.setShowBadge(False)
-        self.nm.createNotificationChannel(progress)
-
-        result = NotificationChannel(
-            RESULT_CHANNEL_ID, JString(self._t("channel_result")),
-            NotificationManager.IMPORTANCE_DEFAULT)
-        # вібрацію роблю сама (з силою з налаштувань застосунку), канал мовчить
-        result.enableVibration(False)
-        result.setSound(None, None)
-        self.nm.createNotificationChannel(result)
-
     def _open_app_intent(self):
+        # інтент як з іконки на робочому столі, друга копія не відкривається
         Intent = self.autoclass("android.content.Intent")
         PendingIntent = self.autoclass("android.app.PendingIntent")
-        PythonActivity = self.autoclass("org.kivy.android.PythonActivity")
-        intent = Intent(self.ctx, PythonActivity)
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        package = self.ctx.getPackageName()
+        intent = self.ctx.getPackageManager().getLaunchIntentForPackage(package)
+        if intent is None:
+            PythonActivity = self.autoclass("org.kivy.android.PythonActivity")
+            intent = Intent(self.ctx, PythonActivity)
+            intent.setAction(Intent.ACTION_MAIN)
+            intent.addCategory(Intent.CATEGORY_LAUNCHER)
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         return PendingIntent.getActivity(self.ctx, 0, intent, flags)
+
+    def _small_icon(self):
+        # біла іконка з res/drawable, якщо нема - іконка застосунку
+        package = self.ctx.getPackageName()
+        icon = self.ctx.getResources().getIdentifier(RESULT_ICON_NAME, "drawable", package)
+        if icon == 0:
+            icon = self.ctx.getApplicationInfo().icon
+        return icon
 
     def _make_builder(self, channel_id, title, text):
         # спільна частина для сповіщення з прогресом і для фінального
         JString = self.autoclass("java.lang.String")
         Builder = self.autoclass("android.app.Notification$Builder")
+        Color = self.autoclass("android.graphics.Color")
         if self.sdk >= 26:
             builder = Builder(self.ctx, channel_id)
         else:
             builder = Builder(self.ctx)
-        builder.setSmallIcon(self.ctx.getApplicationInfo().icon)
+        builder.setSmallIcon(self._small_icon())
+        builder.setColor(Color.parseColor(ACCENT_COLOR))
         builder.setContentTitle(JString(title))
         builder.setContentText(JString(text))
         builder.setContentIntent(self._open_app_intent())
@@ -624,59 +736,81 @@ class Notifier:
                 return
             if now - self._last_time < 2.0:
                 return
-        self._last_percent = percent
-        self._last_time = now
-        try:
-            title = self._t("title")
-            text = self._t("progress", pct=percent)
-            builder = self._make_builder(PROGRESS_CHANNEL_ID, title, text)
-            builder.setProgress(100, percent, False)
-            builder.setOngoing(True)
-            builder.setOnlyAlertOnce(True)
-            self.nm.notify(PROGRESS_NOTIFICATION_ID, builder.build())
-        except Exception:
-            log("show_progress failed:\n" + traceback.format_exc())
+        with self.lock:
+            # після кінця прогрес більше не малюю
+            if self.finished:
+                return
+            self._last_percent = percent
+            self._last_time = now
+            try:
+                title = self._t("title")
+                text = self._t("progress", pct=percent)
+                builder = self._make_builder(PROGRESS_CHANNEL_ID, title, text)
+                builder.setProgress(100, percent, False)
+                builder.setOngoing(True)
+                builder.setOnlyAlertOnce(True)
+                self.nm.notify(PROGRESS_NOTIFICATION_ID, builder.build())
+            except Exception:
+                log("show_progress failed:\n" + traceback.format_exc())
 
-    def show_final(self, title_key, text_key, **kwargs):
+    def show_result(self, title, text):
+        # нове сповіщення результату, яке спливає поверх екрана
         if not self.ok:
-            return
+            return False
         try:
-            title = self._t(title_key)
-            text = self._t(text_key, **kwargs)
+            # сповіщення вимкнені - нічого не покажеться
+            if not self.nm.areNotificationsEnabled():
+                return False
+            if self.sdk >= 26:
+                channel = self.nm.getNotificationChannel(RESULT_CHANNEL_ID)
+                if channel is not None and channel.getImportance() == 0:
+                    return False
+            Notification = self.autoclass("android.app.Notification")
+            System = self.autoclass("java.lang.System")
             builder = self._make_builder(RESULT_CHANNEL_ID, title, text)
             builder.setAutoCancel(True)
+            builder.setCategory(Notification.CATEGORY_STATUS)
+            builder.setVisibility(Notification.VISIBILITY_PRIVATE)
+            builder.setWhen(System.currentTimeMillis())
+            builder.setShowWhen(True)
+            if self.sdk < 26:
+                # андроїд нижче 8: важливість через пріоритет
+                builder.setPriority(Notification.PRIORITY_HIGH)
+                builder.setDefaults(Notification.DEFAULT_ALL)
             self.nm.notify(RESULT_NOTIFICATION_ID, builder.build())
+            log("result notification posted")
+            return True
         except Exception:
-            log("show_final failed:\n" + traceback.format_exc())
+            log("show_result failed:\n" + traceback.format_exc())
+            return False
 
-    def _do_vibrate(self, duration_ms):
-        amplitude = _clamp(float(self.vibration.get("strength", 0.6)), 0.0, 1.0)
-        if amplitude <= 0:
-            return
-        Context = self.autoclass("android.content.Context")
-        vibrator = self.ctx.getSystemService(Context.VIBRATOR_SERVICE)
-        if vibrator is None:
-            return
-        if self.sdk >= 26:
-            VibrationEffect = self.autoclass("android.os.VibrationEffect")
-            amp = _clamp(round(amplitude * 255), 1, 255)
-            vibrator.vibrate(VibrationEffect.createOneShot(duration_ms, amp))
-        else:
-            vibrator.vibrate(duration_ms)
-
-    def vibrate(self, duration_ms=2000):
-        # так само, як haptic_feedback у main.py, але з параметрами з job.json
+    def remove_progress(self):
+        # прибираю сповіщення прогресу, результат лишається
         if not self.ok:
             return
-        if not self.vibration.get("enabled", True):
+        with self.lock:
+            self.finished = True
+            try:
+                # 1 = STOP_FOREGROUND_REMOVE
+                self.ctx.stopForeground(1)
+            except Exception:
+                log("stopForeground failed:\n" + traceback.format_exc())
+            try:
+                self.nm.cancel(PROGRESS_NOTIFICATION_ID)
+            except Exception:
+                pass
+
+    def stop_service(self):
+        # зупиняю сервіс сам
+        if not self.ok:
             return
         try:
-            self._do_vibrate(duration_ms)
+            self.ctx.stopSelf()
         except Exception:
-            log("vibrate failed:\n" + traceback.format_exc())
+            log("stopSelf failed:\n" + traceback.format_exc())
 
     def app_in_foreground(self):
-        # якщо застосунок на екрані, людина і так бачить результат, не смикаю
+        # тру, якщо застосунок на екрані
         if not self.ok:
             return False
         try:
@@ -689,8 +823,11 @@ class Notifier:
         service = self.ctx.getSystemService(Context.ACTIVITY_SERVICE)
         manager = self.cast("android.app.ActivityManager", service)
         package = self.ctx.getPackageName()
-        for proc in manager.getRunningAppProcesses().toArray():
-            # 100 = IMPORTANCE_FOREGROUND
+        processes = manager.getRunningAppProcesses()
+        if processes is None:
+            return False
+        for proc in processes.toArray():
+            # 100 = IMPORTANCE_FOREGROUND, вимкнений екран дає більше число
             if proc.processName == package and proc.importance <= 100:
                 return True
         return False
@@ -712,7 +849,7 @@ class Control:
         self.timeout_reason = ""
 
     def clear_stale_flags(self):
-        # прапор таймауту від попереднього запуску не повинен зупинити новий
+        # чищу прапор таймауту від минулого запуску
         if self.timeout_flag:
             _remove_file(self.timeout_flag)
 
@@ -731,7 +868,7 @@ class Control:
             self._set_timeout("soft_limit")
 
     def is_cancelled(self):
-        # це віддаю в analysis_pipeline: будь-яка причина зупинитись
+        # будь-яка причина зупинитись (для analysis_pipeline)
         return self.cancelled.is_set() or self.timed_out.is_set()
 
 
@@ -763,7 +900,7 @@ class JobRunner:
         self.screenshots_dir = job.get("screenshots_dir")
         self.status = StatusWriter(job_dir, job)
         self.control = Control(job_dir)
-        self.notifier = Notifier(self.language, job.get("vibration"))
+        self.notifier = Notifier(self.language)
         self.stop_watch = threading.Event()
         self.history_store = None
         self.session_id = None
@@ -792,17 +929,41 @@ class JobRunner:
             return
         if self.control.cancelled.is_set():
             return
-        # основний потік може сидіти в запиті до джеміні, тому фіксую таймаут
-        # одразу звідси: чекпойнти попередніх пачок уже на диску
-        error = _timeout_error(self.control.timeout_reason)
-        if self.status.finish(STATE_TIMEOUT, error=error):
-            log("timeout (%s), stopping" % self.control.timeout_reason)
-            self.notifier.show_final("timeout_title", "timeout_text")
+        # фіксую таймаут звідси
+        self._finish_stopped(STATE_TIMEOUT, _timeout_error(self.control.timeout_reason))
+
+    # --- сповіщення про кінець ---
+
+    def _notify_end(self, title_key, text_key, **kwargs):
+        # спливаюче сповіщення тільки коли застосунок не на екрані
+        # тру, якщо сповіщення показане
+        if self.status.terminal:
+            return False
+        if self.notifier.app_in_foreground():
+            return False
+        title = ui_text(title_key, self.language)
+        text = ui_text(text_key, self.language, **kwargs)
+        return self.notifier.show_result(title, text)
+
+    def _reason_key(self, error):
+        # коротка причина зупинки для сповіщення
+        if error.get("type") == "timeout":
+            return "reason_android_timeout"
+        key = "reason_%s" % error.get("kind")
+        if key in TEXTS["ua"]:
+            return key
+        return "reason_unknown"
+
+    def _finish_stopped(self, state, error):
+        # помилка або таймаут: "Аналіз зупинено" і причина
+        notified = self._notify_end("stopped_title", self._reason_key(error))
+        if self.status.finish(state, error=error, notified=notified):
+            log("%s: %s" % (state, error.get("message")))
 
     # --- сесія історії ---
 
     def create_session(self):
-        # ф-ція для пайплайна, він викликає її, коли готовий писати кадри
+        # ф-ція створення сесії для пайплайна
         video_name = os.path.basename(self.job["video_path"])
         created = self.history_store.create_session(
             self.screenshots_dir, video_name, self.job["prompt_text"])
@@ -810,7 +971,7 @@ class JobRunner:
         return self.history_store.session_dir(self.screenshots_dir, self.session_id)
 
     def _delete_unsaved_session(self):
-        # сесія, яка не дійшла до кінця, не лишається на диску (як було в main.py)
+        # видаляю незавершену сесію
         if self.history_store is None:
             return
         if not self.session_id:
@@ -855,8 +1016,7 @@ class JobRunner:
             log("cancelled")
             return
         if not self.status.terminal:
-            error = _timeout_error(self.control.timeout_reason)
-            self.status.finish(STATE_TIMEOUT, error=error)
+            self._finish_stopped(STATE_TIMEOUT, _timeout_error(self.control.timeout_reason))
 
     def write_result(self, results, failed_batches, quota_hit):
         atomic_write_json(_path(self.job_dir, RESULT_FILE), {
@@ -870,14 +1030,19 @@ class JobRunner:
             "finished_at": time.time(),
         })
 
-    def finish_done(self, count):
+    def finish_done(self, count, partial):
         self.status.set_progress(100)
-        if not self.status.finish(STATE_DONE, progress=100.0, count=count):
+        # спершу сповіщення, потім статус (вібрацію дає сам канал)
+        title_key = "done_title"
+        if partial:
+            title_key = "done_partial_title"
+        if count > 0:
+            notified = self._notify_end(title_key, "done_text", count=count)
+        else:
+            notified = self._notify_end(title_key, "done_nothing_text")
+        if not self.status.finish(STATE_DONE, progress=100.0, count=count, notified=notified):
             return
-        log("done, %d results" % count)
-        if not self.notifier.app_in_foreground():
-            self.notifier.show_final("done_title", "done_text", count=count)
-            self.notifier.vibrate()
+        log("done, %d results, notified %s" % (count, notified))
 
     def handle_output(self, output):
         if output is None:
@@ -890,16 +1055,15 @@ class JobRunner:
         self.write_result(results, failed_batches, quota_hit)
         # чекпойнт більше не потрібен
         _remove_file(_path(self.job_dir, CHECKPOINT_FILE))
-        self.finish_done(len(results))
+        partial = bool(failed_batches) or bool(quota_hit)
+        self.finish_done(len(results), partial)
 
     def handle_crash(self, error):
         log("job crashed:\n" + traceback.format_exc())
         if self.control.cancelled.is_set():
             self.status.finish(STATE_CANCELLED)
             return
-        if self.status.finish(STATE_FAILED, error=_error_info(error)):
-            if not self.notifier.app_in_foreground():
-                self.notifier.show_final("failed_title", "failed_text")
+        self._finish_stopped(STATE_FAILED, _error_info(error))
 
     def cleanup(self):
         self.stop_watch.set()
@@ -924,10 +1088,13 @@ class JobRunner:
                 raise
         finally:
             self.cleanup()
+            # результат уже надіслано, тепер прибираю прогрес і зупиняю сервіс
+            self.notifier.remove_progress()
+            self.notifier.stop_service()
 
 
 def run_job(job_dir):
-    # точка входу всього фонового аналізу. завжди закінчується термінальним статусом
+    # точка входу фонового аналізу
     _start_log(job_dir)
     job = read_job(job_dir)
     if not job:
@@ -945,8 +1112,7 @@ def main():
     run_job(job_dir)
 
 
-# п4а запускає точку входу сервісу як __main__, а змінна PYTHON_SERVICE_ARGUMENT
-# є тільки в процесі сервісу, тому звичайний import service у застосунку нічого не запускає
+# запуск сервісу, PYTHON_SERVICE_ARGUMENT є тільки в процесі сервісу
 if __name__ == "__main__" or os.environ.get("PYTHON_SERVICE_ARGUMENT"):
     main()
 

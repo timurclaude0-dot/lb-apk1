@@ -13,13 +13,12 @@
 # нарізка відео на кадри для джеміні і збереження скріншотів
 #
 # як працює на телефоні:
-# 1. читаю відео підряд в одному потоці, без стрибків (сік в опенсв на андроїд ненадійний)
+# 1. читаю відео підряд в одному потоці, без стрибків
 # 2. ділю відео на однакові відрізки, з кожного беру один найрухливіший кадр
 # 3. готовий кадр віддаю одразу (on_frame_ready), поки нарізка ще йде
-# 4. перед кожним кадром дивлюсь на is_cancelled, щоб стоп працював одразу
-# 5. фпс і тривалість беру з заголовка мп4, бо опенсв іноді бреше
-# 6. таймкод беру з самого відео (CAP_PROP_POS_MSEC), а не "номер / фпс",
-#    бо у відео зі змінним фпс (запис екрана) друге дає зсув
+# 4. перед кожним кадром дивлюсь на is_cancelled
+# 5. фпс і тривалість беру з заголовка мп4
+# 6. таймкод беру з самого відео (CAP_PROP_POS_MSEC)
 
 __author__ = "Тимур Каленик (Timur Kalenik)"
 __email__ = "timurkalenik950@gmail.com"
@@ -29,23 +28,25 @@ __license__ = "Усі права захищено; див. файл LICENSE"
 import os
 import statistics
 import struct
+import time
 import uuid
 from collections import deque
 
 import cv2
 
-# ширина кадру для джеміні (крок 6: 512, менше токенів і менше навантаження)
+import perf_log
+
+# ширина кадру для джеміні
 GEMINI_FRAME_WIDTH = 512
 
-# повний кадр для скріншота ширший за 1920 не роблю
-# для 4к кадр без обмеження важить мегабайти, а сотні таких в кеші забивають пам'ять
+# повний кадр для скріншота до 1920 по ширині
 FULL_FRAME_MAX_WIDTH = 1920
 
 # якість джпег для джеміні і для повних кадрів
 GEMINI_JPEG_PARAMS = [cv2.IMWRITE_JPEG_QUALITY, 72]
 FULL_JPEG_PARAMS = [cv2.IMWRITE_JPEG_QUALITY, 90]
 
-# скільки відсотків пікселів мають змінитись, щоб це був рух (для відео без тривалості)
+# відсоток пікселів, який вважаю рухом (для відео без тривалості)
 MOTION_THRESHOLD_PERCENT = 2.0
 
 # скільки останніх кандидатів беру для фонового рівня руху
@@ -68,7 +69,7 @@ READ_ERRORS = (OSError, struct.error, ValueError)
 # коробки лежать одна в одній. мені треба:
 # moov -> trak -> tkhd (поворот) і moov -> mvhd (тривалість)
 # moov -> trak -> mdia -> minf -> stbl -> stts (справжні кадри і фпс)
-# опенсв на андроїд поворот не вміє, тому читаю сам
+# поворот читаю сам
 
 def _file_size(file):
     file.seek(0, 2)
@@ -252,7 +253,6 @@ def _duration_from_mvhd(payload):
 
 def read_duration_from_mp4(video_path):
     # тривалість з коробки мвхд, в секундах, або None якщо не вдалось
-    # *щоб не забути*: це точніше, ніж кадри / фпс від опенсв
     try:
         with open(video_path, "rb") as file:
             moov = _child_range(file, b"moov", 0, _file_size(file))
@@ -355,7 +355,6 @@ def _read_stats(file):
 def read_video_stats_from_mp4(video_path):
     # ф-ція читає з заголовка мп4 справжній фпс, кількість кадрів і тривалість відеотрека
     # повертаю (фпс, кількість_кадрів, тривалість_сек) або None
-    # *щоб не забути*: це без стрибків по відео, тому працює і на андроїд
     try:
         with open(video_path, "rb") as file:
             return _read_stats(file)
@@ -367,9 +366,8 @@ def read_video_stats_from_mp4(video_path):
 
 def _open_video(video_path):
     # ф-ція відкриття відео, не забути її
-    # деякі нові збірки опенсв самі крутять кадри по метаданих, а я кручу сам по мп4
-    # тоді вертикальне відео повернулось би двічі, тому авто-поворот вимикаю
-    # якщо в цій збірці такої властивості нема, йду далі
+    # авто-поворот опенсв вимикаю, кручу сам по мп4
+    # нема такої властивості - йду далі
     video = cv2.VideoCapture(video_path)
     try:
         video.set(cv2.CAP_PROP_ORIENTATION_AUTO, 0)
@@ -380,14 +378,14 @@ def _open_video(video_path):
 
 def _resolve_fps(video, video_path):
     # повертаю (фпс, тривалість, кількість кадрів)
-    # спершу беру дані з заголовка мп4, вони точні
+    # спершу дані з заголовка мп4
     header_stats = read_video_stats_from_mp4(video_path)
     if header_stats is not None:
         fps, frame_count, duration_sec = header_stats
         return fps, duration_sec, frame_count
 
-    # запасний шлях (не мп4 або заголовок битий): вірю фпс від опенсв,
-    # а кількість кадрів від нього буває роздута, тому її перевіряю
+    # запасний шлях (не мп4 або заголовок битий): фпс від опенсв,
+    # кількість кадрів перевіряю
     raw_fps = video.get(cv2.CAP_PROP_FPS) or 25.0
 
     raw_count = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -462,8 +460,8 @@ def _apply_manual_rotation(frame, angle):
 
 
 def _resize_then_rotate(frame, angle, max_width):
-    # спершу зменшую, потім кручу, так швидше
-    # для 90 і 270 обмежую висоту, бо після повороту вона стає шириною
+    # спершу зменшую, потім кручу
+    # для 90 і 270 обмежую висоту
     if not angle:
         return resize_frame(frame, max_width=max_width)
 
@@ -481,7 +479,7 @@ def _resize_then_rotate(frame, angle, max_width):
 
 def _prepare_frames(frame, angle, keep_full):
     # повертаю (кадр_для_джеміні, повний_кадр)
-    # повний кадр теж зменшую до 1920, інакше для 4к кеш роздувається
+    # повний кадр теж зменшую до 1920
     # маленький для джеміні роблю вже з повного
     if keep_full:
         full_frame = _resize_then_rotate(frame, angle, FULL_FRAME_MAX_WIDTH)
@@ -491,7 +489,7 @@ def _prepare_frames(frame, angle, keep_full):
 
 
 def _write_image(path, frame):
-    # пишу кадр у файл через імкодінг + тофайл, щоб кирилиця в шляху не ламала
+    # пишу кадр у файл через імкодінг + тофайл (кирилиця в шляху)
     try:
         ok, buffer = cv2.imencode(".jpg", frame, FULL_JPEG_PARAMS)
         if not ok:
@@ -505,7 +503,7 @@ def _write_image(path, frame):
 
 def _save_full_frame(full_res_dir, frame):
     # зберігаю повний кадр у теку кешу, повертаю шлях або None
-    # потім скріншот беру звідси і не читаю відео ще раз
+    # звідси потім беру скріншот
     if not full_res_dir or frame is None:
         return None
     path = os.path.join(full_res_dir, f"{uuid.uuid4().hex}.jpg")
@@ -543,8 +541,8 @@ def _motion_percent(prev_gray, current_gray):
 def _frame_time_sec(video, frame_index, fps):
     # ф-ція часу кадру, не забути її
     # беру час з самого відео, а не "номер / фпс"
-    # викликати треба одразу після grab() або read(), тоді час саме цього кадру
-    # якщо опенсв часу не дав (0 або помилка), падаю на стару формулу
+    # викликати одразу після grab() або read()
+    # опенсв часу не дав - стара формула
     try:
         msec = video.get(cv2.CAP_PROP_POS_MSEC)
     except Exception:
@@ -555,7 +553,7 @@ def _frame_time_sec(video, frame_index, fps):
 
 
 def _notify(on_frame_ready, frame_dict, index):
-    # помилка в колбеку не повинна зупиняти нарізку
+    # помилка в колбеку не зупиняє нарізку
     if on_frame_ready is None:
         return
     try:
@@ -581,12 +579,14 @@ class _FramePicker:
         self.prev_gray = None         # попередній кандидат
         self.last_kept_gray = None    # останній взятий кадр (для відео без тривалості)
         self.baseline = deque(maxlen=MOTION_BASELINE_WINDOW)
+        # скільки кадрів уже віддав швидкий шлях до цього
+        self.already = 0
 
     def is_full(self):
-        return len(self.frames) >= self.max_frames
+        return len(self.frames) + self.already >= self.max_frames
 
     def _remember(self, timestamp_sec, gemini_frame, full_frame, score):
-        # копі() треба, бо опенсв перевикористовує буфер кадру
+        # копія кадру
         self.best.clear()
         self.best["score"] = score
         self.best["timestamp_sec"] = timestamp_sec
@@ -597,18 +597,22 @@ class _FramePicker:
             self.best["full"] = None
 
     def _save_best(self):
+        started = time.monotonic()
         ok, buffer = cv2.imencode(".jpg", self.best["frame"], GEMINI_JPEG_PARAMS)
         if not ok:
+            perf_log.since("jpeg", started)
             return
         frame_dict = {
             "timestamp_sec": self.best["timestamp_sec"],
             "jpg_bytes": buffer.tobytes(),
             "full_path": _save_full_frame(self.full_res_dir, self.best["full"]),
         }
+        perf_log.since("jpeg", started)
         self.frames.append(frame_dict)
-        _notify(self.on_frame_ready, frame_dict, len(self.frames) - 1)
+        count = len(self.frames) + self.already
+        _notify(self.on_frame_ready, frame_dict, count - 1)
         if self.frame_count_callback is not None:
-            self.frame_count_callback(len(self.frames))
+            self.frame_count_callback(count)
 
     def flush_best(self):
         # кладу найкращий кадр відрізка в підсумок і одразу віддаю в on_frame_ready
@@ -632,7 +636,7 @@ class _FramePicker:
         return score
 
     def _add_by_segment(self, timestamp_sec, gemini_frame, full_frame, gray):
-        # min(...) це захист від похибки на межі останнього відрізка
+        # min(...) для межі останнього відрізка
         segment_index = min(int(timestamp_sec // self.segment_sec), self.max_frames - 1)
 
         if segment_index != self.current_segment:
@@ -667,7 +671,7 @@ class _FramePicker:
 def _calc_intervals(video, fps, duration_sec, max_frames, min_interval_sec):
     # повертаю (кожен який кадр брати кандидатом, довжина відрізка в секундах)
     # якщо тривалість відома, ділю відео на max_frames однакових відрізків
-    # і з кожного беру один кадр, так покриття гарантоване по всьому відео
+    # і з кожного беру один кадр
     if duration_sec:
         interval_sec = max(min_interval_sec, duration_sec / (max_frames * CANDIDATE_OVERSAMPLE))
         segment_sec = duration_sec / max_frames
@@ -704,6 +708,58 @@ def extract_frames(video_path, max_frames=300, min_interval_sec=0.5, progress_ca
     # on_frame_ready(frame, index) - викликається щойно кадр готовий
     # frame_count_callback(count) - скільки кадрів уже є
     # guard - захист від перегріву (thermal_guard), може бути None
+    #
+    # на андроїді спершу швидкий шлях через медіакодек (video_fast.py)
+    # не вийшло - старий шлях через опенсв з того місця, де зупинився швидкий
+    import video_fast
+
+    started = time.monotonic()
+    emitted = {"count": 0, "last_ts": None}
+
+    def counting_on_frame(frame, index):
+        emitted["count"] += 1
+        emitted["last_ts"] = frame["timestamp_sec"]
+        _notify(on_frame_ready, frame, index)
+
+    fast_frames = []
+    try:
+        fast_frames, mode = video_fast.extract_frames_android(
+            video_path, max_frames=max_frames, min_interval_sec=min_interval_sec,
+            progress_callback=progress_callback, is_cancelled=is_cancelled,
+            on_frame_ready=counting_on_frame, frame_count_callback=frame_count_callback,
+            guard=guard,
+        )
+        if emitted["count"] > 0 or _stopped(is_cancelled):
+            perf_log.report("нарізка", "спосіб=%s кадрів=%d час=%.1fс"
+                            % (mode, emitted["count"], time.monotonic() - started))
+            return fast_frames
+        print("[fast] медіакодек не дав жодного кадру, беру старий шлях", flush=True)
+    except video_fast.FastPathUnavailable as error:
+        print("[fast] швидкий шлях недоступний: %s" % error, flush=True)
+    except Exception as error:
+        print("[fast] швидкий шлях впав після %d кадрів: %s" % (emitted["count"], error), flush=True)
+        if _stopped(is_cancelled):
+            return fast_frames
+
+    old_frames = _extract_frames_opencv(
+        video_path, max_frames=max_frames, min_interval_sec=min_interval_sec,
+        progress_callback=progress_callback, is_cancelled=is_cancelled,
+        full_res_dir=full_res_dir, on_frame_ready=on_frame_ready,
+        frame_count_callback=frame_count_callback, guard=guard,
+        skip_until_sec=emitted["last_ts"], already_count=emitted["count"],
+    )
+    perf_log.report("нарізка", "спосіб=opencv кадрів=%d час=%.1fс"
+                    % (emitted["count"] + len(old_frames), time.monotonic() - started))
+    return list(fast_frames) + old_frames
+
+
+def _extract_frames_opencv(video_path, max_frames=300, min_interval_sec=0.5, progress_callback=None,
+                           is_cancelled=None, full_res_dir=None, on_frame_ready=None,
+                           frame_count_callback=None, guard=None, skip_until_sec=None,
+                           already_count=0):
+    # старий шлях через опенсв
+    # skip_until_sec - кадри до цього часу вже віддані, їх пропускаю
+    # already_count - скільки кадрів уже віддано
     video = _open_video(video_path)
     if not video.isOpened():
         raise ValueError(f"Не вдалось відкрити відео: {video_path}")
@@ -721,44 +777,54 @@ def extract_frames(video_path, max_frames=300, min_interval_sec=0.5, progress_ca
 
     picker = _FramePicker(max_frames, segment_sec, full_res_dir, on_frame_ready,
                           frame_count_callback)
+    picker.already = already_count
     keep_full = full_res_dir is not None
     frame_index = 0
     last_percent = -1
 
-    while True:
-        # перевірка скасування перед кожним кадром, щоб стоп зупиняв одразу
+    while not picker.is_full():
+        # перевірка скасування перед кожним кадром
         if _stopped(is_cancelled):
             break
 
-        if not video.grab():
+        started = time.monotonic()
+        grabbed = video.grab()
+        perf_log.since("decode", started)
+        if not grabbed:
             break
 
         this_index = frame_index
         frame_index += 1
 
-        # grab() декодує кожен кадр, а retrieve() (перетворення в колір)
-        # роблю тільки для кандидатів
+        # grab() на кожен кадр, retrieve() тільки для кандидатів
         if this_index % interval_frames != 0:
             continue
 
-        # крок 6: захист від перегріву, пауза або гальмо на кожному кандидаті
+        # захист від перегріву на кожному кандидаті
         if guard is not None:
             guard.throttle(is_cancelled)
             if _stopped(is_cancelled):
                 break
 
-        # час беру одразу після grab(), поки він належить саме цьому кадру
+        # час беру одразу після grab()
         timestamp_sec = _frame_time_sec(video, this_index, fps)
+        if skip_until_sec is not None and timestamp_sec <= skip_until_sec:
+            continue
 
+        started = time.monotonic()
         success, frame = video.retrieve()
         if not success:
+            perf_log.since("convert", started)
             continue
 
         last_percent = _report_progress(
             progress_callback, timestamp_sec, duration_sec, last_percent)
 
         gemini_frame, full_frame = _prepare_frames(frame, manual_rotation, keep_full)
+        perf_log.since("convert", started)
+        started = time.monotonic()
         gray = cv2.cvtColor(gemini_frame, cv2.COLOR_BGR2GRAY)
+        perf_log.since("motion", started)
 
         picker.add_frame(timestamp_sec, gemini_frame, full_frame, gray)
         if picker.is_full():
@@ -776,15 +842,15 @@ def extract_frames(video_path, max_frames=300, min_interval_sec=0.5, progress_ca
 
 # ---------- прев'ю обраного відео ----------
 
-# ширина прев'ю, для маленького блока на головному екрані 640 більш ніж досить
+# ширина прев'ю
 PREVIEW_WIDTH = 640
 
-# з якої секунди беру кадр (перший кадр часто чорний)
+# з якої секунди беру кадр для прев'ю
 PREVIEW_SECOND = 1.0
 
 
 def _skip_and_read(video, frames_to_skip):
-    # листаю підряд, без стрибків (сік в опенсв на андроїд ненадійний)
+    # листаю підряд, без стрибків
     # повертаю кадр або None
     grabbed = 0
     for _ in range(frames_to_skip + 1):
@@ -812,12 +878,26 @@ def _read_first_frame(video_path):
 
 def save_video_preview(video_path, save_path, max_width=PREVIEW_WIDTH):
     # ф-ція прев'ю, не забути її
-    # беру один кадр десь з початку відео, кручу по мп4 (як у нарізці) і пишу в джпег
+    # беру один кадр з початку відео, кручу по мп4 і пишу в джпег
     # повертаю True, якщо файл вийшов
-    # для дуже коротких відео беру кадр з 10% часу, щоб не вилетіти за кінець
+    # для коротких відео беру кадр з 10% часу
     folder = os.path.dirname(save_path)
     if folder:
         os.makedirs(folder, exist_ok=True)
+
+    # на андроїді спершу медіакодек
+    import video_fast
+    try:
+        target_sec = PREVIEW_SECOND
+        duration_sec = get_video_duration_sec(video_path)
+        if duration_sec and duration_sec * 0.1 < target_sec:
+            target_sec = duration_sec * 0.1
+        if video_fast.save_preview_android(video_path, save_path, max_width, target_sec):
+            return True
+    except video_fast.FastPathUnavailable:
+        pass
+    except Exception as error:
+        print("[fast] прев'ю медіакодеком не вийшло: %s" % error, flush=True)
 
     video = _open_video(video_path)
     if not video.isOpened():
@@ -835,7 +915,7 @@ def save_video_preview(video_path, save_path, max_width=PREVIEW_WIDTH):
     video.release()
 
     if frame is None:
-        # відео коротше за очікуване або кадр не вийшов, пробую перший кадр
+        # не вийшло - пробую перший кадр
         frame = _read_first_frame(video_path)
         if frame is None:
             return False
@@ -851,7 +931,7 @@ def _advance_to_time(video, target_time, half_frame, fps, frame_index, current_t
     # листаю кадри підряд, поки час кадру не дійде до цілі
     # повертаю (вдалось, frame_index, current_time)
     while current_time < target_time - half_frame:
-        # стоп перевіряю не кожен кадр, а раз на 200, щоб не гальмувало
+        # стоп перевіряю раз на 200 кадрів
         if frame_index % 200 == 0 and _stopped(is_cancelled):
             return False, frame_index, current_time
         if not video.grab():
@@ -863,10 +943,34 @@ def _advance_to_time(video, target_time, half_frame, fps, frame_index, current_t
 
 def grab_screenshots_batch(video_path, timestamp_and_path_list, progress_callback=None,
                            is_cancelled=None):
-    # ф-ція для кадрів, яких нема в кеші, один прохід по відео вперед
+    # ф-ція для кадрів, яких нема в кеші, не забути її
+    # на андроїді беру медіакодеком, що не вийшло - старим шляхом
+    import video_fast
+    saved = set()
+    try:
+        saved = video_fast.save_screenshots_android(
+            video_path, timestamp_and_path_list, progress_callback, is_cancelled)
+    except video_fast.FastPathUnavailable:
+        pass
+    except Exception as error:
+        print("[fast] повні кадри медіакодеком не вийшли: %s" % error, flush=True)
+
+    left = []
+    for timestamp_sec, path in timestamp_and_path_list:
+        if path not in saved:
+            left.append((timestamp_sec, path))
+    if left and not _stopped(is_cancelled):
+        started = time.monotonic()
+        saved = saved | _grab_screenshots_opencv(video_path, left, progress_callback, is_cancelled)
+        perf_log.since("screenshots", started)
+    return saved
+
+
+def _grab_screenshots_opencv(video_path, timestamp_and_path_list, progress_callback=None,
+                             is_cancelled=None):
+    # старий шлях, один прохід по відео вперед
     # timestamp_and_path_list це список пар (час_сек, шлях_файлу)
-    # кадр шукаю за часом, а не за номером, щоб скріншот збігався з таймкодом
-    # і на відео зі змінним фпс
+    # кадр шукаю за часом, а не за номером
     # повертаю сет шляхів, які вдалось зберегти
     video = _open_video(video_path)
     manual_rotation = read_rotation_from_mp4(video_path)
@@ -877,7 +981,7 @@ def grab_screenshots_batch(video_path, timestamp_and_path_list, progress_callbac
         targets.append((max(0.0, timestamp_sec), path))
     targets.sort()
 
-    # пів кадру запасу, щоб не проскочити потрібний кадр через округлення
+    # пів кадру запасу на округлення
     half_frame = 0.5 / fps
     saved = set()
     frame_index = 0

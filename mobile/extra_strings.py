@@ -11,8 +11,8 @@
 
 # extra_strings.py (мобільна версія)
 # нові тексти, яких ще нема в localization.py
-# install_extra_strings(loc) підмішує їх у loc.t(), тому localization.py не чіпаю
-# ключі тут мають перевагу над старими (так перебиваю choose_model_label)
+# install_extra_strings(loc) підмішує їх у loc.t()
+# ключі тут мають перевагу над старими
 
 EXTRA_STRINGS = {
     "ua": {
@@ -63,6 +63,29 @@ EXTRA_STRINGS = {
         "error_bad_request": (
             "Gemini не прийняв запит. Перевір, чи ключ має доступ до моделі, і спробуй ще раз"
         ),
+        # завантаження відео з галереї
+        "video_loading_percent": "{name} · {percent}%",
+        "video_loading_unknown": "{name} · Завантаження...",
+        "status_video_still_loading": "Зачекай, відео ще завантажується",
+        "status_video_load_failed": "Не вдалося завантажити відео. Спробуй ще раз",
+        # навчання
+        "menu_tutorial": "Як користуватися",
+        "tutorial_counter": "{step} з {total}",
+        "tutorial_step_video": "Обери відео з галереї",
+        "tutorial_step_query": "Напиши, що знайти",
+        "tutorial_step_mode": "Обери швидкий або детальний аналіз",
+        "tutorial_step_start": "Натисни, щоб почати пошук",
+        "tutorial_next": "Далі",
+        "tutorial_skip": "Пропустити",
+        "tutorial_done": "Готово",
+        "tutorial_busy": "Навчання можна відкрити після аналізу",
+        # підказка про вимкнені сповіщення
+        "notify_hint_text": (
+            "Сповіщення LookBack вимкнені, тому ти не дізнаєшся, коли аналіз завершиться "
+            "у фоні. Аналіз уже йде, а сповіщення можна увімкнути в налаштуваннях."
+        ),
+        "notify_hint_open": "Налаштування",
+        "notify_hint_later": "Пізніше",
     },
     "en": {
         "choose_model_label": "Analysis type:",
@@ -110,6 +133,27 @@ EXTRA_STRINGS = {
         "error_bad_request": (
             "Gemini rejected the request. Check that your key has access to the model and try again"
         ),
+        "video_loading_percent": "{name} · {percent}%",
+        "video_loading_unknown": "{name} · Loading...",
+        "status_video_still_loading": "Wait, the video is still loading",
+        "status_video_load_failed": "Couldn't load the video. Please try again",
+        "menu_tutorial": "How to use",
+        "tutorial_counter": "{step} of {total}",
+        "tutorial_step_video": "Choose a video from your gallery",
+        "tutorial_step_query": "Describe what to find",
+        "tutorial_step_mode": "Choose fast or detailed analysis",
+        "tutorial_step_start": "Tap to start the search",
+        "tutorial_next": "Next",
+        "tutorial_skip": "Skip",
+        "tutorial_done": "Done",
+        "tutorial_busy": "The tutorial is available after the analysis",
+        "notify_hint_text": (
+            "LookBack notifications are turned off, so you won't know when a background "
+            "analysis finishes. The analysis is already running; you can turn notifications "
+            "on in settings."
+        ),
+        "notify_hint_open": "Settings",
+        "notify_hint_later": "Later",
     },
 }
 

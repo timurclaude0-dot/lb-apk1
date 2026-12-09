@@ -17,8 +17,10 @@ __copyright__ = "© 2026 Тимур Каленик (Timur Kalenik Corporation)"
 __license__ = "Усі права захищено; див. файл LICENSE"
 
 import os
+import stat
 import threading
 import time
+import uuid
 import webbrowser
 import shutil
 import json
@@ -44,6 +46,10 @@ from kivy.uix.label import Label
 from kivy.uix.widget import Widget
 from kivy.utils import platform
 
+import motion
+# анімації слухаються системного налаштування андроїда
+motion.install()
+
 import config
 import settings_store
 import theme
@@ -55,18 +61,19 @@ import pdf_export
 import thermal_guard
 import history_store
 import service as analysis_service
+import tutorial
 
-# ліміт запиту рахую в символах, а не в словах (так простіше і чесніше для токенів)
+# ліміт запиту в символах
 MAX_CHARS_IN_PROMPT = 200
 
-# довше відео на телефоні не беру, воно гріє процесор. для довгих є десктоп
+# максимальна довжина відео на телефоні
 MAX_VIDEO_DURATION_SEC = 35 * 60
 
 # скільки секунд даю апці закритись самій, якщо при виході ще йде аналіз
-# потім завершую процес примусово, щоб не чекати запит до джеміні
+# потім завершую процес примусово
 EXIT_GRACE_SEC = 3.0
 
-# два режими. модель одна, режим міняє тільки кількість кадрів і "мислення"
+# два режими, модель одна, режим міняє кількість кадрів і "мислення"
 MODE_FAST = "fast"
 MODE_DETAIL = "detail"
 
@@ -75,8 +82,7 @@ FAST_MODE_THINKING_LEVEL = "minimal"
 FAST_MODE_MEDIA_RESOLUTION = "MEDIA_RESOLUTION_LOW"
 
 # рівні "Детально": (thinking, кількість кадрів, роздільність)
-# "Високий" і "Максимальний" з десктопа на телефоні справжніх нема,
-# в вікні налаштувань вони тільки показуються заблокованими
+# "Високий" і "Максимальний" на телефоні тільки заблоковані
 DETAIL_LEVELS = [
     ("minimal", 400, "MEDIA_RESOLUTION_LOW"),   # слабкий
     ("low", 800, "MEDIA_RESOLUTION_LOW"),       # середній
@@ -89,37 +95,32 @@ DETAIL_LEVEL_KEYS = ["level_light", "level_medium", "level_high", "level_max"]
 SCREENSHOTS_SUBFOLDER = "screenshots"
 HISTORY_META_FILENAME = "meta.json"
 
-# статуси-підказки, їх малюю жовтим, а не сірим
+# статуси-підказки, малюю жовтим
 WARNING_STATUS_KEYS = ("status_choose_video_first", "status_choose_mode", "status_write_query",
                        "status_prompt_too_long", "thermal_slow", "thermal_pause")
 
 
 def get_screenshots_dir(app):
     # ф-ція шляху до теки з кадрами, не забути її
-    # шлях збираю тільки тут, щоб не було двох різних місць
     screenshots_dir = os.path.join(app.user_data_dir, SCREENSHOTS_SUBFOLDER)
     os.makedirs(screenshots_dir, exist_ok=True)
     return screenshots_dir
 
 
 def migrate_legacy_screenshots(app):
-    # ф-ція очистки при старті, не забути її (назву лишив, щоб не чіпати build())
-    # історія тепер по сесіях (screenshots/<id_сесії>/), уся робота з диском
-    # у history_store.py. стару плоску історію (кадри й meta.json прямо в
-    # screenshots/) не переношу, а стираю, як і домовились
-    # також прибираю теки сесій, що лишились від убитого посеред аналізу застосунку
+    # ф-ція очистки при старті, не забути її
+    # стару плоску історію стираю (history_store.cleanup_legacy)
+    # і теки сесій від убитого аналізу
     screenshots_dir = get_screenshots_dir(app)
     history_store.cleanup_legacy(screenshots_dir)
-    # поки сервіс аналізує, теку його сесії стороною не чіпаю
+    # поки сервіс аналізує, сесії не чіпаю
     if not analysis_service.is_job_active(analysis_service.job_dir_for(app.user_data_dir)):
         history_store.cleanup_stale_sessions(screenshots_dir)
 
 
 def cleanup_cache_folders(screenshots_dir):
     # ф-ція чистки кешу кадрів, не забути її
-    # analysis_pipeline робить теку .cache_щось для повних кадрів і в кінці її видаляє
-    # але якщо апку вбили посеред аналізу, тека лишається назавжди і їсть пам'ять
-    # тому на старті стираю всі такі теки
+    # стираю теки .cache_ від убитого аналізу
     for name in os.listdir(screenshots_dir):
         if not name.startswith(".cache_"):
             continue
@@ -128,13 +129,13 @@ def cleanup_cache_folders(screenshots_dir):
 
 API_KEY_INSTRUCTIONS_URL = "https://aistudio.google.com/apikey"
 
-# тип ключа лежить в окремому маленькому файлі, щоб не чіпати settings_store
+# тип ключа лежить в окремому файлі
 API_TIER_FILENAME = "api_tier.txt"
 PICKED_VIDEOS_SUBFOLDER = "picked_videos"
 
 
 def load_api_tier(user_data_dir):
-    # беру тип ключа з файлу. якщо файлу нема, то "free" (з ним менше потоків, безпечніше)
+    # беру тип ключа з файлу, нема файлу - "free"
     path = os.path.join(user_data_dir, API_TIER_FILENAME)
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -167,8 +168,7 @@ def delete_api_tier_file(user_data_dir):
 
 def cleanup_picked_videos(app, keep_paths):
     # ф-ція чистки копій відео, не забути її
-    # при виборі відео воно копіюється в picked_videos і саме ніколи не видаляється,
-    # тому лишаю тільки ті, що в keep_paths, а решту стираю
+    # лишаю копії з keep_paths, решту стираю
     folder = os.path.join(app.user_data_dir, PICKED_VIDEOS_SUBFOLDER)
     if not os.path.isdir(folder):
         return
@@ -199,7 +199,7 @@ def get_preview_dir(app):
 
 
 def delete_file_quiet(path):
-    # видаляю файл, а якщо не вийшло, не страшно
+    # видаляю файл
     if not path:
         return
     try:
@@ -218,7 +218,7 @@ def clear_preview_folder(app):
 def set_keep_screen_on(enabled):
     # ф-ція "екран не гасне", не забути її
     # на андроїд ставлю або знімаю прапорець FLAG_KEEP_SCREEN_ON на вікні
-    # це треба робити з юай-потоку, тому через run_on_ui_thread
+    # через run_on_ui_thread
     if platform != "android":
         return
     try:
@@ -243,15 +243,22 @@ def set_keep_screen_on(enabled):
 
 def fade_in_widgets(widgets, first_delay=0.0, step=0.07, duration=0.3):
     # ф-ція плавної появи, не забути її
-    # кожен віджет спочатку ховаю (opacity 0), а потім по черзі показую
-    # з маленькою паузою між ними, тому картки "виринають" одна за одною
-    # якщо анімації не подобаються, можна просто не викликати цю ф-цію
+    # кожен віджет ховаю (opacity 0), а потім по черзі показую
+    # якщо у віджета є rise, він ще й трохи піднімається на місце
     for number, widget in enumerate(widgets):
+        if not motion.is_on():
+            widget.opacity = 1
+            continue
         widget.opacity = 0
+        if hasattr(widget, "rise"):
+            widget.rise = -dp(8)
         delay = first_delay + step * number
 
         def start_fade(dt, target=widget):
-            Animation(opacity=1, duration=duration, t="out_quad").start(target)
+            if hasattr(target, "rise"):
+                Animation(opacity=1, rise=0, duration=duration, t="out_cubic").start(target)
+            else:
+                Animation(opacity=1, duration=duration, t="out_cubic").start(target)
 
         Clock.schedule_once(start_fade, delay)
 
@@ -259,10 +266,7 @@ def fade_in_widgets(widgets, first_delay=0.0, step=0.07, duration=0.3):
 def animate_press(widget):
     Animation.cancel_all(widget, "scale")
     Animation(scale=0.96, duration=0.08, t="out_quad").start(widget)
-    # легка вібрація на дотик, вона тут бо animate_press є в on_press
-    # кожної кнопки, тож одне місце замість купи викликів
-    # тому в кв і в обробниках тапу свій haptic_feedback() на таких кнопках
-    # не ставлю, щоб не було подвійної вібрації
+    # легка вібрація на дотик для всіх кнопок з animate_press
     haptic_feedback()
 
 
@@ -302,39 +306,76 @@ def request_android_permissions():
 
 
 def request_notification_permission():
-    # android 13+ (api 33): без POST_NOTIFICATIONS сповіщень нема (сервіс усе одно працює)
-    # прошу не при запуску, а коли людина вперше стартує аналіз, тоді зрозуміло навіщо
+    # андроїд 13+: дозвіл POST_NOTIFICATIONS для сповіщень
+    # прошу на першому старті аналізу
+    # тру, якщо системне вікно з дозволом зараз відкрилось
     if platform != "android":
-        return
+        return False
     try:
         from jnius import autoclass
         if autoclass("android.os.Build$VERSION").SDK_INT < 33:
-            return
+            return False
         from android.permissions import check_permission, request_permissions
         name = "android.permission.POST_NOTIFICATIONS"
         if not check_permission(name):
             request_permissions([name])
+            return True
     except Exception:
         pass
+    return False
+
+
+def open_notification_settings():
+    # ф-ція відкриття налаштувань сповіщень LookBack, не забути її
+    # вимкнений тільки канал результату - відкриваю сам канал
+    if platform != "android":
+        return
+    try:
+        from jnius import autoclass
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Intent = autoclass("android.content.Intent")
+        Settings = autoclass("android.provider.Settings")
+        Uri = autoclass("android.net.Uri")
+        activity = PythonActivity.mActivity
+        package = activity.getPackageName()
+        sdk = autoclass("android.os.Build$VERSION").SDK_INT
+        if sdk >= 26:
+            if analysis_service.result_channel_blocked():
+                intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                intent.putExtra(Settings.EXTRA_CHANNEL_ID, analysis_service.RESULT_CHANNEL_ID)
+            else:
+                intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            intent.putExtra(Settings.EXTRA_APP_PACKAGE, package)
+        else:
+            # андроїд 7: сторінка застосунку
+            intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            intent.setData(Uri.parse("package:" + package))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        activity.startActivity(intent)
+    except Exception as error:
+        print("Не вдалось відкрити налаштування сповіщень:", error)
 
 
 # ---------------------------------------------------------------------
 # свій вибір відео замість плаєр філчузера на андроїді
-# плаєр для деяких провайдерів (Файли, гугл драйв) не вміє зробити з
-# content:// юарай нормальний шлях і мовчки віддає нан, потім
-# os.path.basename(None) і краш. з галереї шлях нормальний, тому там
-# працювало
-# тому керую інтентом сам і копіюю вміст через контент резолвер у файл
-# всередині застосунку, так працює з будь-яким провайдером
+# керую інтентом сам і копіюю вміст через контент резолвер у файл застосунку
 # дві точки входу:
 # - open_native_video_picker_files() це ACTION_OPEN_DOCUMENT (Файли, драйв)
 # - open_native_video_picker_gallery() це ACTION_PICK, одразу галерея
 # результат вертається в один обробник _on_activity_result,
 # розрізняю по реквест коду
+# обробники в словнику:
+# - on_start(name, total) файл обрано, копіювання почалось
+# - on_progress(copied, total) скільки вже скопійовано
+# - on_done(path, failed) кінець: path є - успіх, path нан і failed фолс - нічого не обрали
+# - is_cancelled() тру якщо завантаження вже не треба
 # ---------------------------------------------------------------------
-_video_pick_callback = None
+_video_pick_handlers = None
 REQUEST_CODE_PICK_VIDEO_FILES = 0x4A11
 REQUEST_CODE_PICK_VIDEO_GALLERY = 0x4A12
+
+# блок копіювання 4 МБ
+COPY_BLOCK_SIZE = 4 * 1024 * 1024
 
 
 def register_video_picker_listener():
@@ -348,19 +389,27 @@ def register_video_picker_listener():
         pass
 
 
+def _call_later(func, *args):
+    # виклик у головному потоці ківі
+    if func is None:
+        return
+    Clock.schedule_once(lambda dt: func(*args))
+
+
 def _on_activity_result(request_code, result_code, intent):
-    global _video_pick_callback
+    global _video_pick_handlers
     if request_code not in (REQUEST_CODE_PICK_VIDEO_FILES, REQUEST_CODE_PICK_VIDEO_GALLERY):
         return
 
-    callback = _video_pick_callback
-    _video_pick_callback = None
-    if callback is None:
+    handlers = _video_pick_handlers
+    _video_pick_handlers = None
+    if handlers is None:
         return
 
+    # галерею закрили без вибору, це не помилка
     RESULT_OK = -1
     if result_code != RESULT_OK or intent is None:
-        Clock.schedule_once(lambda dt: callback(None))
+        _call_later(handlers["on_done"], None, False)
         return
 
     try:
@@ -369,71 +418,224 @@ def _on_activity_result(request_code, result_code, intent):
         uri = None
 
     if uri is None:
-        Clock.schedule_once(lambda dt: callback(None))
+        _call_later(handlers["on_done"], None, True)
         return
 
-    # копіювання велике відео може бути довгим, тому в потоці, щоб не вис інтерфейс
-    threading.Thread(target=_copy_uri_to_local_file, args=(uri, callback), daemon=True).start()
+    # копіювання в потоці
+    threading.Thread(target=_copy_uri_to_local_file, args=(uri, handlers), daemon=True).start()
 
 
-def _query_display_name(resolver, uri):
+def _query_name_and_size(resolver, uri):
+    # ім'я і розмір файлу від провайдера, розмір -1 якщо невідомий
+    name = None
+    size = -1
     try:
         from jnius import autoclass
         OpenableColumns = autoclass("android.provider.OpenableColumns")
         cursor = resolver.query(uri, None, None, None, None)
         if cursor is None:
-            return None
+            return name, size
         try:
             if cursor.moveToFirst():
                 index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                 if index >= 0:
                     name = cursor.getString(index)
-                    if name:
-                        return name
+                index = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if index >= 0 and not cursor.isNull(index):
+                    size = cursor.getLong(index)
         finally:
             cursor.close()
     except Exception:
         pass
-    return None
+    return name, size
 
 
-def _copy_uri_to_local_file(uri, callback):
+def _clean_file_name(name):
+    # чищу ім'я від провайдера, лишаю тільки сам файл без теки
+    name = (name or "").replace("\\", "/")
+    name = os.path.basename(name).strip()
+    if name in ("", ".", ".."):
+        return ""
+    return name
+
+
+def _unique_path(folder, name):
+    # якщо такий файл вже є (старе відео), додаю _1, _2 ...
+    base, ext = os.path.splitext(name)
+    path = os.path.join(folder, name)
+    number = 1
+    while os.path.exists(path):
+        path = os.path.join(folder, base + "_" + str(number) + ext)
+        number += 1
+    return path
+
+
+def _make_progress_reporter(on_progress):
+    # прогрес шлю не частіше ніж раз на 0.1 с
+    last_time = [0.0]
+
+    def report(copied, total):
+        now = time.time()
+        if now - last_time[0] < 0.1:
+            return
+        last_time[0] = now
+        _call_later(on_progress, copied, total)
+
+    return report
+
+
+def _copy_with_fd(resolver, uri, part_path, total, report, is_cancelled):
+    # основний спосіб: беру дескриптор і читаю пайтоном блоками по 4 МБ
+    pfd = resolver.openFileDescriptor(uri, "r")
+    if pfd is None:
+        raise OSError("openFileDescriptor дав None")
+    try:
+        fd = pfd.detachFd()
+    finally:
+        try:
+            pfd.close()
+        except Exception:
+            pass
+
+    try:
+        src = os.fdopen(fd, "rb")
+    except Exception:
+        os.close(fd)
+        raise
+
+    copied = 0
+    with src:
+        # розмір від провайдера невідомий, пробую взяти з дескриптора
+        if total <= 0:
+            try:
+                info = os.fstat(src.fileno())
+                if stat.S_ISREG(info.st_mode):
+                    total = info.st_size
+            except OSError:
+                pass
+        with open(part_path, "wb") as dst:
+            while True:
+                if is_cancelled():
+                    break
+                chunk = src.read(COPY_BLOCK_SIZE)
+                if not chunk:
+                    break
+                dst.write(chunk)
+                copied += len(chunk)
+                report(copied, total)
+    return copied
+
+
+def _copy_with_java(resolver, uri, part_path, total, report):
+    # запасний спосіб: копіює сама джава (FileUtils.copy, андроїд 10+)
+    # прогрес дивлюсь по розміру .part в окремому потоці
+    from jnius import autoclass
+    sdk = autoclass("android.os.Build$VERSION").SDK_INT
+
+    input_stream = resolver.openInputStream(uri)
+    if input_stream is None:
+        raise OSError("openInputStream дав None")
+
+    done = [False]
+
+    def watch():
+        while not done[0]:
+            time.sleep(0.2)
+            try:
+                report(os.path.getsize(part_path), total)
+            except OSError:
+                pass
+
+    output_stream = None
+    try:
+        if sdk >= 29:
+            FileOutputStream = autoclass("java.io.FileOutputStream")
+            FileUtils = autoclass("android.os.FileUtils")
+            output_stream = FileOutputStream(part_path)
+            threading.Thread(target=watch, daemon=True).start()
+            copied = FileUtils.copy(input_stream, output_stream)
+        else:
+            # старий андроїд: цикл через пайджніус, але блоком 1 МБ
+            copied = 0
+            java_buffer = bytearray(1024 * 1024)
+            with open(part_path, "wb") as out_file:
+                while True:
+                    read_count = input_stream.read(java_buffer)
+                    if read_count == -1:
+                        break
+                    out_file.write(bytes(java_buffer[:read_count]))
+                    copied += read_count
+                    report(copied, total)
+    finally:
+        done[0] = True
+        if output_stream is not None:
+            try:
+                output_stream.close()
+            except Exception:
+                pass
+        try:
+            input_stream.close()
+        except Exception:
+            pass
+    return copied
+
+
+def _copy_uri_to_local_file(uri, handlers):
+    # працює в потоці
+    # пишу в тимчасовий .part, після успіху перейменовую
+    # старе відео не чіпаю, .part після помилки видаляю
+    is_cancelled = handlers["is_cancelled"]
+    part_path = None
     try:
         from jnius import autoclass
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        activity_obj = PythonActivity.mActivity
-        resolver = activity_obj.getContentResolver()
+        resolver = PythonActivity.mActivity.getContentResolver()
 
-        input_stream = resolver.openInputStream(uri)
-        if input_stream is None:
-            Clock.schedule_once(lambda dt: callback(None))
-            return
+        name, total = _query_name_and_size(resolver, uri)
+        name = _clean_file_name(name) or ("video_" + str(int(time.time())) + ".mp4")
+        _call_later(handlers["on_start"], name, total)
 
         app = App.get_running_app()
-        cache_dir = os.path.join(app.user_data_dir, "picked_videos")
-        os.makedirs(cache_dir, exist_ok=True)
+        folder = os.path.join(app.user_data_dir, PICKED_VIDEOS_SUBFOLDER)
+        os.makedirs(folder, exist_ok=True)
+        part_path = os.path.join(folder, "." + uuid.uuid4().hex + ".part")
 
-        display_name = _query_display_name(resolver, uri) or f"video_{int(time.time())}.mp4"
-        dest_path = os.path.join(cache_dir, display_name)
+        report = _make_progress_reporter(handlers["on_progress"])
+        started = time.time()
+        method = "fd"
+        try:
+            copied = _copy_with_fd(resolver, uri, part_path, total, report, is_cancelled)
+        except Exception as error:
+            print("LookBack: openFileDescriptor не спрацював, копіюю через джаву:", error)
+            delete_file_quiet(part_path)
+            method = "java"
+            copied = _copy_with_java(resolver, uri, part_path, total, report)
 
-        with open(dest_path, "wb") as out_file:
-            java_buffer = bytearray(65536)
-            while True:
-                read_count = input_stream.read(java_buffer)
-                if read_count == -1:
-                    break
-                out_file.write(bytes(java_buffer[:read_count]))
-        input_stream.close()
+        if is_cancelled():
+            print("LookBack: завантаження відео скасовано")
+            return
 
-        Clock.schedule_once(lambda dt: callback(dest_path))
-    except Exception as e:
-        print("Помилка копіювання обраного файлу:", e)
-        Clock.schedule_once(lambda dt: callback(None))
+        seconds = max(time.time() - started, 0.001)
+        size_mb = copied / (1024 * 1024)
+        print("LookBack: відео скопійовано (%s): %.1f МБ за %.1f с, %.1f МБ/с"
+              % (method, size_mb, seconds, size_mb / seconds))
+
+        dest_path = _unique_path(folder, name)
+        os.rename(part_path, dest_path)
+        part_path = None
+        _call_later(handlers["on_done"], dest_path, False)
+    except Exception as error:
+        print("Помилка копіювання обраного файлу:", error)
+        if not is_cancelled():
+            _call_later(handlers["on_done"], None, True)
+    finally:
+        if part_path:
+            delete_file_quiet(part_path)
 
 
-def _open_android_intent(action, request_code, mime_type, callback, data_uri_builder=None):
-    global _video_pick_callback
-    _video_pick_callback = callback
+def _open_android_intent(action, request_code, mime_type, handlers, data_uri_builder=None):
+    global _video_pick_handlers
+    _video_pick_handlers = handlers
     try:
         from jnius import autoclass, cast
         Intent = autoclass("android.content.Intent")
@@ -450,33 +652,46 @@ def _open_android_intent(action, request_code, mime_type, callback, data_uri_bui
         current_activity.startActivityForResult(intent, request_code)
     except Exception as e:
         print("Не вдалось відкрити пікер файлів:", e)
-        _video_pick_callback = None
-        callback(None)
+        _video_pick_handlers = None
+        _call_later(handlers["on_done"], None, True)
 
 
-def open_native_video_picker_files(callback):
+def _make_handlers(on_done, on_start, on_progress, is_cancelled):
+    if is_cancelled is None:
+        is_cancelled = lambda: False
+    return {
+        "on_done": on_done,
+        "on_start": on_start,
+        "on_progress": on_progress,
+        "is_cancelled": is_cancelled,
+    }
+
+
+def open_native_video_picker_files(on_done, on_start=None, on_progress=None, is_cancelled=None):
     # загальний системний пікер (Файли, драйв і т.д.), на компі плаєр
+    # на компі файл не копіюю, тому on_start і on_progress не викликаються
     if platform != "android":
         try:
             from plyer import filechooser
             filechooser.open_file(
-                on_selection=lambda sel: callback(sel[0] if sel else None),
+                on_selection=lambda sel: _call_later(on_done, sel[0] if sel else None, False),
                 filters=[["Video", "*.mp4", "*.avi", "*.mov", "*.mkv"]],
             )
         except Exception:
-            callback(None)
+            _call_later(on_done, None, True)
         return
 
     from jnius import autoclass
     Intent = autoclass("android.content.Intent")
-    _open_android_intent(Intent.ACTION_OPEN_DOCUMENT, REQUEST_CODE_PICK_VIDEO_FILES, "video/*", callback)
+    handlers = _make_handlers(on_done, on_start, on_progress, is_cancelled)
+    _open_android_intent(Intent.ACTION_OPEN_DOCUMENT, REQUEST_CODE_PICK_VIDEO_FILES, "video/*", handlers)
 
 
-def open_native_video_picker_gallery(callback):
+def open_native_video_picker_gallery(on_done, on_start=None, on_progress=None, is_cancelled=None):
     # ACTION_PICK на медіастор, одразу відкриває галерею без вибору провайдера
     if platform != "android":
         # на компі галереї нема, той самий діалог що й для файлів
-        open_native_video_picker_files(callback)
+        open_native_video_picker_files(on_done, on_start, on_progress, is_cancelled)
         return
 
     from jnius import autoclass
@@ -486,7 +701,8 @@ def open_native_video_picker_gallery(callback):
     def build_uri():
         return MediaStore.EXTERNAL_CONTENT_URI
 
-    _open_android_intent(Intent.ACTION_PICK, REQUEST_CODE_PICK_VIDEO_GALLERY, "video/*", callback, build_uri)
+    handlers = _make_handlers(on_done, on_start, on_progress, is_cancelled)
+    _open_android_intent(Intent.ACTION_PICK, REQUEST_CODE_PICK_VIDEO_GALLERY, "video/*", handlers, build_uri)
 
 
 def get_safe_insets():
@@ -517,18 +733,61 @@ def get_safe_insets():
                 left = max(left, cutout.getSafeInsetLeft())
                 right = max(right, cutout.getSafeInsetRight())
 
-        density = activity.getResources().getDisplayMetrics().density
-        return top / density, bottom / density, left / density, right / density
+        # віддаю пікселі *щоб не забути*
+        return top, bottom, left, right
     except Exception:
         return 0, 0, 0, 0
 
 
+def set_status_bar_icons(light_icons, bg_color):
+    # ф-ція кольору іконок статус-бару, не забути її
+    # світла тема - темні іконки, темна тема - світлі
+    # на андроїд 11+ через InsetsController, на старших через SystemUiVisibility
+    # до андроїд 15 фон статус-бару ставлю в колір фону
+    if platform != "android":
+        return
+    try:
+        from jnius import autoclass
+        from android.runnable import run_on_ui_thread
+
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        AndroidColor = autoclass("android.graphics.Color")
+        sdk = autoclass("android.os.Build$VERSION").SDK_INT
+
+        APPEARANCE_LIGHT_STATUS_BARS = 8
+        SYSTEM_UI_FLAG_LIGHT_STATUS_BAR = 0x2000
+
+        @run_on_ui_thread
+        def apply_icons():
+            window = PythonActivity.mActivity.getWindow()
+            if sdk < 35:
+                red = int(bg_color[0] * 255)
+                green = int(bg_color[1] * 255)
+                blue = int(bg_color[2] * 255)
+                window.setStatusBarColor(AndroidColor.rgb(red, green, blue))
+            if sdk >= 30:
+                controller = window.getInsetsController()
+                if controller is not None:
+                    value = 0 if light_icons else APPEARANCE_LIGHT_STATUS_BARS
+                    controller.setSystemBarsAppearance(value, APPEARANCE_LIGHT_STATUS_BARS)
+            else:
+                view = window.getDecorView()
+                flags = view.getSystemUiVisibility()
+                if light_icons:
+                    flags = flags & ~SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                else:
+                    flags = flags | SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                view.setSystemUiVisibility(flags)
+
+        apply_icons()
+    except Exception as error:
+        print("Не вдалось змінити іконки статус-бару:", error)
+
+
 def haptic_feedback(amplitude=None, duration_ms=15):
     # ф-ція вібрації, не забути її
-    # плаєр вібратор керує тільки часом, а різниця 0.03с і 0.08с не відчутна,
-    # тому повзунок "не працював"
-    # тут беру андроїд вібратор напряму через пайджніус і на андроїд 8+ (ейпіай 26)
-    # ставлю справжню амплітуду через VibrationEffect.createOneShot
+    # андроїд вібратор через пайджніус, на андроїд 8+ справжня амплітуда
+    # через VibrationEffect.createOneShot
     # amplitude 0.0-1.0, якщо нан то з app.vibration_strength
     # duration_ms це довжина одного імпульсу (за замовчуванням легка вібрація на дотик)
     if platform != "android":
@@ -573,16 +832,66 @@ def haptic_feedback_report_ready():
     haptic_feedback(duration_ms=2000)
 
 
-class ConfirmModal(ModalView):
+class SoftModal(ModalView):
+    # ф-ція-клас м'якого вікна, не забути її
+    # відкриття: затемнення, вікно з'являється і трохи піднімається
+    # закриття так само, у зворотний бік
+    # soft_rise - на скільки піднімається (0 - тільки поява)
+    # soft_offset - поточний зсув вниз, малюється через Translate у кв (SoftModal)
+    soft_rise = dp(20)
+    soft_offset = NumericProperty(0)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._closing = False
+
+    def on_pre_open(self):
+        # стартую разом із затемненням
+        self._closing = False
+        Animation.cancel_all(self, "opacity", "soft_offset")
+        if not motion.is_on():
+            self.opacity = 1
+            self.soft_offset = 0
+            return
+        self.opacity = 0
+        self.soft_offset = self.soft_rise
+        Animation(opacity=1, soft_offset=0, duration=0.22, t="out_cubic").start(self)
+
+    def dismiss(self, *args, **kwargs):
+        if kwargs.get("force") or not getattr(self, "_is_open", True) or not motion.is_on():
+            return super().dismiss(*args, **kwargs)
+        if self._closing:
+            return
+        self._closing = True
+        Animation.cancel_all(self, "opacity", "soft_offset")
+        anim = Animation(opacity=0, soft_offset=self.soft_rise * 0.6, duration=0.16, t="in_cubic")
+        anim.bind(on_complete=lambda *_: self._finish_soft_dismiss(args, kwargs))
+        anim.start(self)
+
+    def _finish_soft_dismiss(self, args, kwargs):
+        self._closing = False
+        kwargs["animation"] = False
+        super().dismiss(*args, **kwargs)
+
+    def on_touch_down(self, touch):
+        # поки вікно закривається, дотики ігнорую
+        if self._closing:
+            return True
+        return super().on_touch_down(touch)
+
+
+class ConfirmModal(SoftModal):
     # модалка підтвердження "Так / Ні", виїжджає знизу як MenuModal
-    # on_confirm викликаю тільки після "Так" і вже після dismiss,
-    # щоб дві модалки не закривались одночасно
-    # message_color і yes_color читає кв (ConfirmModal), без них вікно падало при відкритті
+    # on_confirm після "Так" і після dismiss
+    # message_color і yes_color для кв (ConfirmModal)
     # порожній список = звичайні кольори з палітри
     # warning=True робить текст і кнопку "Так" жовтими, для питань "на свій ризик"
     message_text = StringProperty("")
     message_color = ListProperty([])
     yes_color = ListProperty([])
+    # свої тексти кнопок, порожні = "Так" і "Ні"
+    yes_text = StringProperty("")
+    no_text = StringProperty("")
 
     def __init__(self, message_text="", on_confirm=None, warning=False, **kwargs):
         super().__init__(**kwargs)
@@ -592,11 +901,6 @@ class ConfirmModal(ModalView):
             self.message_color = [1, 0.85, 0.25, 1]
             self.yes_color = [0.93, 0.68, 0.1, 1]
 
-    def on_open(self):
-        target_y = self.y
-        self.y = -self.height
-        Animation(y=target_y, duration=0.22, t="out_cubic").start(self)
-
     def confirm(self):
         callback = self._on_confirm
         self.dismiss()
@@ -604,29 +908,21 @@ class ConfirmModal(ModalView):
             callback()
 
 
-class ModeInfoModal(ModalView):
+class ModeInfoModal(SoftModal):
     # вікно з кнопки ⓘ біля "Тип аналізу": пояснює "Швидкий" і "Детально"
-    # текст і кнопка "Зрозуміло" в кв, тут тільки виїзд знизу
-
-    def on_open(self):
-        target_y = self.y
-        self.y = -self.height
-        Animation(y=target_y, duration=0.22, t="out_cubic").start(self)
+    # текст і кнопка "Зрозуміло" в кв
+    pass
 
 
 class VibrationSlider(Widget):
-    # свій повзунок сили вібрації замість стандартного слайдера ківі
-    # у стандартного трек і кружок це текстури з атласу, їх не перефарбуєш,
-    # доріжка не по центру, а в світлій темі все губилось на білому
-    # тут усе малюю сам на канвасі, тому однаково в обох темах
+    # свій повзунок сили вібрації, малюю на канвасі
     min = NumericProperty(0.0)
     max = NumericProperty(1.0)
     value = NumericProperty(0.0)
     thumb_radius = NumericProperty(dp(11))
     track_height = NumericProperty(dp(4))
 
-    # X центру кружка, рахується в _update_thumb_x і йде в кв для малювання
-    # окрема властивість, бо виклик методу в кв-виразі не дає автопідписки на перемальовку
+    # X центру кружка для кв, рахується в _update_thumb_x
     thumb_x = NumericProperty(0.0)
 
     def __init__(self, **kwargs):
@@ -679,20 +975,19 @@ class VibrationSlider(Widget):
         return True
 
     def on_value(self, *args):
-        # пустий, справжня логіка (збереження + тестова вібрація) підвішується з кв
+        # пустий, логіка підвішується з кв
         pass
 
 
 class DetailLevelSlider(VibrationSlider):
     # повзунок рівнів "Детально", 4 позиції (0..3)
-    # вільні тільки перші allowed_count (слабкий і середній),
-    # решта два (високий і максимальний) заблоковані на телефоні
+    # вільні перші allowed_count (слабкий і середній), решта заблоковані
     # малює його правило VibrationSlider в кв, плюс точки-зупинки в правилі DetailLevelSlider
     #
-    # поки палець рухається, кружок їде за ним, але далі останнього вільного рівня не пускаю
-    # коли палець відпустив: кружок плавно доїжджає до найближчого рівня,
-    # а якщо відпустили в заблокованій зоні, кружок "трясеться" і вертається,
-    # і шлеться подія on_locked_tap (вікно показує плашку про десктоп)
+    # кружок їде за пальцем до останнього вільного рівня
+    # відпустив - кружок доїжджає до найближчого рівня
+    # у заблокованій зоні кружок трясеться і вертається,
+    # і шлеться подія on_locked_tap
     allowed_count = NumericProperty(2)
     # поточний вибраний рівень, ціле число
     level = NumericProperty(0)
@@ -744,7 +1039,7 @@ class DetailLevelSlider(VibrationSlider):
         return True
 
     def _snap_to(self, target_level):
-        # плавно доїжджаю до рівня, подію шлю тільки якщо рівень справді змінився
+        # доїжджаю до рівня, подію шлю тільки якщо рівень змінився
         changed = target_level != self.level
         self.level = target_level
         Animation.cancel_all(self, "value")
@@ -777,7 +1072,7 @@ class ToggleSwitch(ButtonBehavior, Widget):
 class ModeSwitch(BoxLayout):
     # перемикач "Швидкий | Детально" з рухомою синьою підсвіткою
     # selected_mode приходить з головного екрана, а коли тапнули по половинці,
-    # шлю подію on_pick (головний екран сам вирішує що робити)
+    # шлю подію on_pick
     # highlight_pos 0 це ліва половина, 1 права, highlight_alpha 0 це нічого не обрано
     selected_mode = StringProperty("")
     highlight_pos = NumericProperty(0)
@@ -800,8 +1095,7 @@ class ModeSwitch(BoxLayout):
             return
 
         target = 0 if value == MODE_FAST else 1
-        # якщо підсвітки ще не було, вона з'являється одразу на місці,
-        # а не їде з іншої половини
+        # перша підсвітка з'являється одразу на місці
         if self.highlight_alpha < 0.05:
             self.highlight_pos = target
         Animation(highlight_pos=target, highlight_alpha=1, duration=0.22, t="out_cubic").start(self)
@@ -832,27 +1126,25 @@ class MenuItemButton(Button):
 
 
 class MenuModal(ModalView):
-    # меню: панель зліва на всю висоту, всі пункти як на десктопі
-    # (раніше це була нижня шторка, а ще раніше SettingsModal)
-    # ширину задає кв (до 320dp, не більше 85% екрана), затемнення дає сам ModalView
+    # меню: панель зліва на всю висоту
+    # ширину задає кв (до 320dp, не більше 85% екрана)
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.size_hint = (None, 1)
         self.pos_hint = {'x': 0, 'y': 0}
         self.background_color = (0, 0, 0, 0)
-        # тру поки панель виїжджає назад, у цей час касання ігнорую
+        # тру поки панель виїжджає назад, касання ігнорую
         self._closing = False
 
     def on_open(self):
-        # панель виїжджає зліва, а не з'являється миттєво
+        # панель виїжджає зліва
         self._closing = False
         target_x = self.x
         self.x = -self.width
         Animation(x=target_x, duration=0.22, t="out_cubic").start(self)
 
     def dismiss(self, *args, **kwargs):
-        # закриття теж з анімацією: спершу панель їде вліво, потім справжній dismiss
-        # (усі self.dismiss() в кнопках меню працюють без змін)
+        # закриття з анімацією: панель їде вліво, потім dismiss
         if kwargs.get("force") or not getattr(self, "_is_open", True):
             return super().dismiss(*args, **kwargs)
         if self._closing:
@@ -869,8 +1161,7 @@ class MenuModal(ModalView):
     def on_touch_down(self, touch):
         if self._closing:
             return True
-        # свайп вліво закриває меню, але не тоді, коли палець почав рух на повзунку
-        # (інакше тягнути повзунок вібрації вліво закривало б меню)
+        # свайп вліво закриває меню, крім руху на повзунку
         on_slider = any(
             isinstance(w, VibrationSlider) and w.collide_point(*touch.pos)
             for w in self.walk(restrict=True)
@@ -882,7 +1173,7 @@ class MenuModal(ModalView):
         if touch.ud.get("menu_swipe") and not self._closing:
             dx = touch.x - touch.ox
             dy = touch.y - touch.oy
-            # лише явно горизонтальний рух, щоб не ламати вертикальну прокрутку меню
+            # тільки горизонтальний рух
             if dx < -dp(40) and abs(dx) > 2 * abs(dy):
                 touch.ud["menu_swipe"] = False
                 self.dismiss()
@@ -897,6 +1188,12 @@ class MenuModal(ModalView):
     def open_about(self):
         AboutModal().open()
 
+    def open_tutorial(self):
+        # закриваю меню і запускаю навчання, коли меню вже сховалось
+        self.dismiss()
+        app = App.get_running_app()
+        Clock.schedule_once(lambda dt: app.start_tutorial(force=True), motion.delay(0.3))
+
     def use_own_key(self):
         # іду на екран власного ключа
         app = App.get_running_app()
@@ -904,8 +1201,7 @@ class MenuModal(ModalView):
         app.open_own_key_screen()
 
     def use_builtin_key(self):
-        # повернення до вбудованого ключа, свій при цьому видаляється,
-        # тому питаю підтвердження
+        # повернення до вбудованого ключа, свій видаляється, питаю підтвердження
         app = App.get_running_app()
         ConfirmModal(
             message_text=app.t("use_builtin_key_confirm"),
@@ -932,12 +1228,11 @@ class MenuModal(ModalView):
         App.get_running_app().exit_app()
 
     def test_vibrate(self, instance, value):
-        # імпульс довший (150мс) ніж на дотик (15мс), інакше різницю амплітуди
-        # на повзунку не відчути і він знову здається неробочим
+        # довший імпульс для тесту вібрації
         haptic_feedback(amplitude=value, duration_ms=150)
 
 
-class DetailSettingsModal(ModalView):
+class DetailSettingsModal(SoftModal):
     # вікно "Налаштування" для режиму "Детально", відкривається бордовою кнопкою
     # там повзунок з 4 рівнями, але справжніх тільки перші два
     # на заблокованому рівні кружок трясеться і виїжджає плашка про десктоп
@@ -950,7 +1245,7 @@ class DetailSettingsModal(ModalView):
     def __init__(self, main_screen, **kwargs):
         super().__init__(**kwargs)
         self.main_screen = main_screen
-        # ширину (до 600dp) дає кв, шторка по центру, а не на весь планшет
+        # ширину (до 600dp) дає кв, шторка по центру
         self.size_hint = (None, None)
         self.pos_hint = {'center_x': 0.5, 'y': 0}
         self.background_color = (0, 0, 0, 0)
@@ -966,11 +1261,6 @@ class DetailSettingsModal(ModalView):
 
         self._refresh_texts(level)
 
-    def on_open(self):
-        target_y = self.y
-        self.y = -self.height
-        Animation(y=target_y, duration=0.25, t="out_cubic").start(self)
-
     def on_dismiss(self):
         Clock.unschedule(self._hide_note)
 
@@ -985,7 +1275,7 @@ class DetailSettingsModal(ModalView):
         self._refresh_texts(level)
 
     def _on_locked_tap(self, slider):
-        # сильніша вібрація, бо це "ні", потім показую плашку на 4 секунди
+        # сильніша вібрація, плашка на 4 секунди
         haptic_feedback(amplitude=0.9, duration_ms=60)
         Animation.cancel_all(self, "note_reveal")
         Animation(note_reveal=1, duration=0.22, t="out_cubic").start(self)
@@ -1002,24 +1292,15 @@ class DetailSettingsModal(ModalView):
         self.main_screen.set_remember_detail(self.remember)
 
 
-class AboutModal(ModalView):
+class AboutModal(SoftModal):
     # міні-стаття "Про застосунок": як користуватись + копірайт
     # розмір і шторка такі ж, як у HistoryModal
-
-    def on_open(self):
-        target_y = self.y
-        self.y = -self.height
-        Animation(y=target_y, duration=0.22, t="out_cubic").start(self)
+    pass
 
 
 def save_image_android(image_path):
-    # зберігаю картинку в галерею через MediaStore (див. пояснення нижче)
-    # раніше було shutil.copy у теку з плаєр сторейджпас, а на андроїд 10+
-    # (ейпіай 29+) це скопд сторидж: або не пише взагалі, або файл є, але
-    # галерея про нього не знає (медіасканер не запускався)
-    # правильно: зареєструвати через ContentResolver.insert(MediaStore.Images.Media)
-    # і писати байти в отриманий юарай, так файл потрапляє в галерею
-    # і на новому андроїді не треба WRITE_EXTERNAL_STORAGE
+    # зберігаю картинку в галерею через MediaStore
+    # ContentResolver.insert(MediaStore.Images.Media) і пишу байти в юарай
     # ф-ція спільна для LightboxModal і "Зберегти всі" в історії
     from jnius import autoclass
 
@@ -1055,9 +1336,8 @@ def save_image_android(image_path):
 
 
 def save_pdf_android(tmp_path, filename):
-    # те саме що save_image_android, але пдф це не картинка,
-    # тому реєструю в MediaStore.Downloads з типом application/pdf
-    # файл лягає в Завантаження/LookBack, видно і у Файлах, і в пдф-рідері
+    # те саме для пдф: MediaStore.Downloads, тип application/pdf
+    # файл лягає в Завантаження/LookBack
     from jnius import autoclass
 
     PythonActivity = autoclass("org.kivy.android.PythonActivity")
@@ -1077,8 +1357,7 @@ def save_pdf_android(tmp_path, filename):
         values.put(MediaColumns.RELATIVE_PATH, "Download/LookBack")
         uri = resolver.insert(MediaStoreDownloads.EXTERNAL_CONTENT_URI, values)
     else:
-        # на старому андроїді даунлоудс у медіасторі нема,
-        # пишу прямо в публічну теку (права дає WRITE_EXTERNAL_STORAGE)
+        # на старому андроїді пишу прямо в публічну теку
         downloads_dir = storagepath.get_downloads_dir()
         dest_dir = os.path.join(downloads_dir, "LookBack")
         os.makedirs(dest_dir, exist_ok=True)
@@ -1116,14 +1395,17 @@ def save_pdf_to_public(tmp_path, filename):
         shutil.copy(tmp_path, os.path.join(docs_dir, filename))
 
 
-class LightboxModal(ModalView):
+class LightboxModal(SoftModal):
+    # перегляд кадру: тільки плавна поява, без підйому
+    soft_rise = 0
+
     def __init__(self, image_path, description="", time_str="", video_name="",
                  frame_index=None, **kwargs):
         super().__init__(**kwargs)
         self.image_path = image_path
         self.description = description
-        # метадані кадру треба тільки для пдф-звіту, у галерею вони не йдуть
-        # time_str необов'язковий, без нього ховаю кнопку пдф
+        # метадані кадру для пдф-звіту
+        # без time_str ховаю кнопку пдф
         self.time_str = time_str
         self.video_name = video_name
         self.frame_index = frame_index
@@ -1132,25 +1414,18 @@ class LightboxModal(ModalView):
 
         app = App.get_running_app()
 
-        # кнопки напряму в модалвью з pos_hint "злітали" в центр, бо контейнер
-        # модалвью не завжди тримає pos_hint як флоутлейаут
-        # тому беру явний флоутлейаут, а позицію кнопок рахую руками через
-        # self.pos (з урахуванням app.safe_top і app.safe_right)
+        # явний флоутлейаут, позиції кнопок рахую руками
+        # (з урахуванням app.safe_top і app.safe_right)
         root = FloatLayout()
 
-        # auto_bring_to_front у скаттера за замовчуванням тру, і він при
-        # кожному дотику (навіть першому зумі) стає поверх усіх, тому "з'їдав"
-        # тапи по кнопках Закрити/Зберегти
-        # вимикаю, щоб кнопки завжди клікались
+        # auto_bring_to_front вимикаю *щоб не забути*
         scatter = ScatterLayout(do_rotation=False, auto_bring_to_front=False, size_hint=(1, 1))
         img = AsyncImage(source=image_path, fit_mode="contain", size_hint=(1, 1))
         scatter.add_widget(img)
         root.add_widget(scatter)
 
-        # капсула: напівпрозора темна підкладка під кнопки, бо без неї на
-        # світлому фото кнопки губились
-        # кнопка пдф має сенс тільки якщо є час кадру, тому ширина капсули
-        # рахується: з пдф ширша, без нього як раніше
+        # капсула: напівпрозора темна підкладка під кнопки
+        # з кнопкою пдф капсула ширша
         show_pdf_btn = bool(self.time_str)
         pdf_btn_width = dp(76)
         bar_width = dp(164) + (pdf_btn_width + dp(6) if show_pdf_btn else 0)
@@ -1192,8 +1467,7 @@ class LightboxModal(ModalView):
 
         root.add_widget(self.top_bar)
 
-        # підпис з описом від джеміні знизу, для перегляду з історії
-        # та сама капсула, що й зверху, бо на світлому фото текст губиться
+        # підпис з описом від джеміні знизу, в такій самій капсулі
         # якщо опису нема, блок не показую
         self._description_label = Label(
             text=description, opacity=1 if description else 0,
@@ -1252,20 +1526,18 @@ class LightboxModal(ModalView):
 
     def _reposition_top_bar(self, *args):
         app = App.get_running_app()
-        # app.safe_top і app.safe_right вже в одиницях dp (див. get_safe_insets),
-        # їх додаю напряму, без другого dp(), бо через подвійний dp()
-        # капсула з'їжджала з правого верхнього кута
+        # app.safe_top і app.safe_right вже в пікселях, dp() до них не треба *щоб не забути*
         safe_top = app.safe_top if app else 0
         safe_right = app.safe_right if app else 0
         margin = dp(12)
-        margin_top = dp(20)
+        margin_top = dp(10)
         self.top_bar.pos = (
             Window.width - self.top_bar.width - margin - safe_right,
             Window.height - self.top_bar.height - margin_top - safe_top,
         )
         self._feedback_label.pos = (
             (Window.width - self._feedback_label.width) / 2,
-            Window.height - self.top_bar.height - margin_top - margin * 2,
+            Window.height - self.top_bar.height - margin_top - safe_top - margin * 2,
         )
 
     def _unbind_reposition(self, *args):
@@ -1287,8 +1559,7 @@ class LightboxModal(ModalView):
     def export_to_pdf(self, *args):
         app = App.get_running_app()
         try:
-            # пдф спочатку пишу в свою теку (там точно є права),
-            # а потім переношу в публічне місце, як зі скріншотами
+            # пдф пишу в свою теку і переношу в публічне місце
             tmp_dir = os.path.join(app.user_data_dir, "pdf_exports")
             os.makedirs(tmp_dir, exist_ok=True)
             filename = pdf_export.build_pdf_filename(self.time_str, self.frame_index)
@@ -1317,6 +1588,21 @@ class LightboxModal(ModalView):
         Animation.cancel_all(self._feedback_label)
         anim = Animation(opacity=1, duration=1.1) + Animation(opacity=0, duration=0.4)
         anim.start(self._feedback_label)
+
+
+class HistoryThumb(Widget):
+    # мініатюра в історії: спершу заглушка, потім картинка плавно з'являється
+    source = StringProperty("")
+    # 0..1, наскільки видно картинку
+    reveal = NumericProperty(0)
+
+    def on_source(self, instance, value):
+        Animation.cancel_all(self, "reveal")
+        if not value:
+            self.reveal = 0
+            return
+        self.reveal = 0
+        Animation(reveal=1, duration=0.2, t="out_quad").start(self)
 
 
 class HistoryDayHeader(Label):
@@ -1351,7 +1637,7 @@ class FrameRow(ButtonBehavior, BoxLayout):
 ROWS_PER_PORTION = 12
 
 
-class HistoryModal(ModalView):
+class HistoryModal(SoftModal):
     # історія по сесіях (див. history_store.py)
     # телефон: на весь екран, сесії по днях, тап відкриває сесію
     # планшет (wide): зліва сесії, справа кадри вибраної сесії
@@ -1376,6 +1662,9 @@ class HistoryModal(ModalView):
     export_visible = BooleanProperty(False)
     export_busy = BooleanProperty(False)
     export_status = StringProperty("")
+    # зсув і прозорість списку для переходу в сесію і назад
+    list_shift = NumericProperty(0)
+    list_alpha = NumericProperty(1)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -1396,8 +1685,13 @@ class HistoryModal(ModalView):
         self._thumbs = {}
         # прапорець для on_wide
         self._ready = True
+        # тру поки сесія їде назад вправо
+        self._sliding_back = False
+        # пауза перед другою порцією рядків, поки йде перехід
+        self._portion_wait = 0
 
     def on_open(self):
+        super().on_open()
         self._reload()
 
     def on_dismiss(self):
@@ -1410,6 +1704,10 @@ class HistoryModal(ModalView):
         # поворот екрана, все з нуля
         if not getattr(self, "_ready", False):
             return
+        Animation.cancel_all(self, "list_shift", "list_alpha")
+        self.list_shift = 0
+        self.list_alpha = 1
+        self._sliding_back = False
         self.in_session = False
         self.current_session = None
         self.selection_mode = False
@@ -1691,7 +1989,10 @@ class HistoryModal(ModalView):
                 box.add_widget(row)
             state["index"] = start + ROWS_PER_PORTION
             if state["index"] < len(items):
-                Clock.schedule_once(add_portion, 0)
+                # під час переходу решту рядків додаю після анімації
+                wait = self._portion_wait
+                self._portion_wait = 0
+                Clock.schedule_once(add_portion, wait)
 
         add_portion(0)
 
@@ -1830,8 +2131,17 @@ class HistoryModal(ModalView):
         self.current_session = record
         self.in_session = True
         self.selected_ids = set()
+        self._portion_wait = motion.delay(0.24)
         self._reload()
+        self._portion_wait = 0
         self._scroll_to_top()
+        # сесія в'їжджає справа
+        Animation.cancel_all(self, "list_shift", "list_alpha")
+        if not motion.is_on():
+            return
+        self.list_shift = self.width * 0.25
+        self.list_alpha = 0
+        Animation(list_shift=0, list_alpha=1, duration=0.22, t="out_cubic").start(self)
 
     def _on_frame_tap(self, record):
         # тап по кадру в правій колонці (тільки широка розкладка)
@@ -1841,12 +2151,33 @@ class HistoryModal(ModalView):
         self._open_frame(record)
 
     def go_back(self):
-        # з відкритої сесії назад до списку сесій (вузька розкладка)
+        # з відкритої сесії назад: сесія їде вправо, потім список сесій з'являється
+        if self._sliding_back:
+            return
+        if not motion.is_on():
+            self._finish_go_back()
+            return
+        self._sliding_back = True
+        Animation.cancel_all(self, "list_shift", "list_alpha")
+        anim = Animation(list_shift=self.width * 0.25, list_alpha=0, duration=0.16, t="in_cubic")
+        anim.bind(on_complete=lambda *_: self._finish_go_back())
+        anim.start(self)
+
+    def _finish_go_back(self):
+        self._sliding_back = False
+        if not self.in_session:
+            return
+        if motion.is_on():
+            self.list_shift = -dp(16)
+            self.list_alpha = 0
+            Animation(list_shift=0, list_alpha=1, duration=0.2, t="out_cubic").start(self)
         self.in_session = False
         self.current_session = None
         self.selection_mode = False
         self.selected_ids = set()
+        self._portion_wait = motion.delay(0.22)
         self._reload()
+        self._portion_wait = 0
         self._scroll_to_top()
 
     # ---------- вибір і видалення: головний список ----------
@@ -2083,10 +2414,8 @@ class WelcomeScreen(Screen):
 
 class SetupScreen(Screen):
     # екран власного ключа, відкривається з меню "Використати власний ключ"
-    # раніше це був екран першого запуску, тепер ключ вшитий, а цей екран для тих,
-    # хто хоче свій
-    # can_go_back=False тільки якщо ключа нема зовсім (ні вшитого, ні свого),
-    # тоді повертатись нікуди
+    # для тих, хто хоче свій ключ
+    # can_go_back=False, якщо ключа нема зовсім
     error_text = StringProperty("")
     is_checking = BooleanProperty(False)
     can_go_back = BooleanProperty(True)
@@ -2114,7 +2443,7 @@ class SetupScreen(Screen):
         self.ids.submit_btn.disabled = True
         self.ids.submit_btn.text = app.t("api_key_checking")
 
-        # запит у мережу тільки в потоці, щоб інтерфейс не вис на секунди
+        # запит у мережу в потоці
         thread = threading.Thread(target=self._check_key_in_background, args=(key,), daemon=True)
         thread.start()
 
@@ -2150,13 +2479,12 @@ class SetupScreen(Screen):
 
 
 class ReportItemButton(ButtonBehavior, BoxLayout):
-    # у списку тільки час, компактний чіп фіксованої висоти
-    # опис від ШІ у панелі справа (description_label), там "{час} — {опис}"
-    # раніше опис був прямо в списку, але колонка вузька (~40% екрана)
-    # і текст ліз по одній літері в рядок
+    # у списку тільки час, опис у панелі справа (description_label)
     is_selected = BooleanProperty(False)
     scale = NumericProperty(1.0)
     time_text = StringProperty("")
+    # зсув по y для появи (fade_in_widgets)
+    rise = NumericProperty(0)
 
 
 class ThemeChipButton(Button):
@@ -2166,9 +2494,7 @@ class ThemeChipButton(Button):
 
 class GhostButton(Button):
     scale = NumericProperty(1.0)
-    # accent_color раніше не був property, а тільки кв-атрибутом, і ківі
-    # іноді читав його раніше за кв-правило, діставав нан і падав на старті
-    # з тайперрор у Color.rgba, тому оголосив явно з нормальним дефолтом
+    # accent_color як property з дефолтом
     accent_color = ListProperty([0, 0, 0, 0])
 
 
@@ -2180,8 +2506,7 @@ class AccentButton(Button):
     highlight = BooleanProperty(False)
     # 0..1, фаза пульсу, її крутить on_highlight
     pulse = NumericProperty(0)
-    # inactive=True робить кнопку сірою, але тап усе одно працює
-    # (disabled не ставлю, бо тап без відео має трусити кнопку "Обрати відео")
+    # inactive=True робить кнопку сірою, тап працює
     inactive = BooleanProperty(False)
     # зсув кнопки по x, для трясіння
     shake_x = NumericProperty(0)
@@ -2189,25 +2514,26 @@ class AccentButton(Button):
     def on_highlight(self, instance, value):
         # ківі викликає сам, коли міняється highlight
         # вмикаю або гашу пульс обводки
+        # пульс 2 рази, потім обводка просто світиться
         Animation.cancel_all(self, "pulse")
         self.pulse = 0
-        if value:
+        if value and motion.is_on():
             pulse_anim = Animation(pulse=1, duration=0.8, t="in_out_quad")
             pulse_anim += Animation(pulse=0, duration=0.8, t="in_out_quad")
-            pulse_anim.repeat = True
+            pulse_anim += Animation(pulse=1, duration=0.8, t="in_out_quad")
+            pulse_anim += Animation(pulse=0, duration=0.8, t="in_out_quad")
             pulse_anim.start(self)
 
 
 class CloseButton(Button):
     # кнопка закриття лайтбокса
-    # хрестик "✕" текстом на деяких андроїд шрифтах рендериться як тофу-прямокутник,
-    # тому малюю його двома лініями в канвасі кв-правила, шрифт не потрібен
+    # хрестик малюю двома лініями в канвасі кв
     scale = NumericProperty(1.0)
 
 
 class InfoButton(Button):
     # кругла кнопка "i" біля "Тип аналізу", відкриває ModeInfoModal
-    # малюю як CloseButton, щоб не залежати від символу "ℹ" у шрифті
+    # малюю як CloseButton
     scale = NumericProperty(1.0)
 
 
@@ -2231,6 +2557,23 @@ class MainScreen(Screen):
     # сіра кнопка "Почати аналіз" і вигляд надпису біля кнопки
     has_video = BooleanProperty(False)
 
+    # тру поки копіюється нове відео з галереї
+    video_loading = BooleanProperty(False)
+    # смужка завантаження: скільки готово (0..1), чи розмір невідомий,
+    # де бігає шматок при невідомому розмірі (0..1) і наскільки видно смужку
+    load_fraction = NumericProperty(0)
+    load_unknown = BooleanProperty(False)
+    load_sweep = NumericProperty(0)
+    load_alpha = NumericProperty(0)
+    # блик по тексту статусу під час аналізу: де він (0..1) і чи видно
+    shimmer_pos = NumericProperty(0)
+    shimmer_alpha = NumericProperty(0)
+    # номер завантаження: "Очистити" його збільшує, пізній результат ігнорую
+    _load_token = 0
+    # ім'я нового файлу і відсотки (-1 якщо розмір невідомий)
+    _loading_name = ""
+    _loading_percent = -1
+
     # 0..1, наскільки видно галочку біля імені файлу (плавно їде при зміні відео)
     check_reveal = NumericProperty(0)
 
@@ -2250,16 +2593,12 @@ class MainScreen(Screen):
     analysis_progress = NumericProperty(0)
 
     # те що реально показує прогрес і відсотки
-    # плавно доганяє analysis_progress через Animation, тому смужка і цифри
-    # течуть, а не стрибають по чекпоінтах
+    # плавно доганяє analysis_progress через Animation
     displayed_progress = NumericProperty(0)
 
     # лічильник "поколінь" аналізу, *щоб не забути*
     # кожен start_analysis() додає 1 і запам'ятовує своє число
-    # потік нарізки/джеміні миттєво не зупинити без переписування
-    # video_tools.py і gemini_tools.py, але якщо номер потоку вже не збігається
-    # з поточним (натиснув "Очистити все"), результат ігнорується
-    # для користувача це як скасування
+    # результат зі старим номером ігнорую
     _analysis_generation = 0
 
     def __init__(self, **kwargs):
@@ -2269,14 +2608,13 @@ class MainScreen(Screen):
         self.current_screenshot_index = None
         # екран ініціалізую один раз, див. on_pre_enter
         self._initialized = False
-        # вид останнього статусу, щоб плавно гасити текст тільки коли змінився вид
+        # вид останнього статусу
         self._last_status_key = None
 
     def on_analysis_progress(self, instance, value):
         # ківі викликає сам при зміні analysis_progress
-        # замість стрибка плавно анімую displayed_progress до нового значення
-        # скидання в 0 (скасування, помилка, "Очистити все") єдиний виняток:
-        # там піл ховається одразу, без повільного "здування" смужки
+        # плавно анімую displayed_progress до нового значення
+        # скидання в 0 - одразу, без анімації
         Animation.cancel_all(self, "displayed_progress")
         if value <= 0:
             self.displayed_progress = 0
@@ -2293,9 +2631,7 @@ class MainScreen(Screen):
         self._update_detail_summary()
 
     def on_pre_enter(self, *args):
-        # раніше тут скидалось відео і режим при кожному вході на екран,
-        # а тепер після екрана власного ключа це б все стирало
-        # тому ініціалізую тільки перший раз, *щоб не забути*
+        # ініціалізую тільки перший раз *щоб не забути*
         if self._initialized:
             return
         self._initialized = True
@@ -2306,7 +2642,7 @@ class MainScreen(Screen):
 
         self.refresh_dynamic_texts()
 
-        # аналіз міг іти в сервісі, поки апки не було: підхоплюю його стан
+        # підхоплюю стан аналізу з сервісу
         Clock.schedule_once(lambda dt: self._reattach_job(), 0.6)
 
         ids = self.ids
@@ -2328,8 +2664,7 @@ class MainScreen(Screen):
         return max(0, min(level, len(DETAIL_LEVELS) - 1))
 
     # свайп від лівого краю відкриває меню
-    # зона вузька (24dp), а рух має бути явно горизонтальним, щоб не ламати
-    # прокрутку і нажимання на головному екрані
+    # зона 24dp, рух тільки горизонтальний
     def on_touch_down(self, touch):
         app = App.get_running_app()
         edge = dp(24) + (app.safe_left if app else 0)
@@ -2365,8 +2700,8 @@ class MainScreen(Screen):
         # ф-ція статусу, не забути її
         # усі зміни тексту статусу йдуть тільки через неї
         # key це "вид" статусу (ключ локалізації)
-        # якщо вид той самий (міняються тільки цифри), текст міняю одразу,
-        # щоб не блимало, а якщо вид інший, текст плавно гасне і з'являється новий
+        # той самий вид - міняю текст одразу,
+        # інший вид - текст гасне і з'являється новий
         label = self.ids.status_label
         same_kind = key is not None and key == self._last_status_key
         self._last_status_key = key
@@ -2389,28 +2724,37 @@ class MainScreen(Screen):
 
     def _set_video_path(self, path):
         # ф-ція зміни відео, не забути її
-        # усі зміни відео йдуть тільки через неї: has_video керує підсвіткою кнопки,
-        # сірою кнопкою аналізу і виглядом надпису (це все в кв)
+        # усі зміни відео тільки через неї (has_video для кв)
         self.video_path = path
         self.has_video = bool(path)
         self._update_file_label()
-        # галочка виринає, коли відео обрано, і ховається, коли ні
-        Animation.cancel_all(self, "check_reveal")
-        Animation(check_reveal=1.0 if path else 0.0, duration=0.25, t="out_cubic").start(self)
+        self._animate_check()
         self._refresh_preview(path)
+
+    def _animate_check(self):
+        # галочка видна тільки коли відео є і нічого не вантажиться
+        show = bool(self.video_path) and not self.video_loading
+        Animation.cancel_all(self, "check_reveal")
+        Animation(check_reveal=1.0 if show else 0.0, duration=0.25, t="out_cubic").start(self)
 
     def _update_file_label(self):
         # текст надпису біля кнопки: ім'я файлу або підказка
         app = App.get_running_app()
-        if self.video_path:
+        if self.video_loading:
+            if self._loading_percent >= 0:
+                self.ids.file_label.text = app.t(
+                    "video_loading_percent", name=self._loading_name, percent=self._loading_percent)
+            else:
+                self.ids.file_label.text = app.t("video_loading_unknown", name=self._loading_name)
+        elif self.video_path:
             self.ids.file_label.text = os.path.basename(self.video_path)
         else:
             self.ids.file_label.text = app.t("no_file_selected")
 
     def _refresh_preview(self, path):
         # ф-ція прев'ю обраного відео, не забути її
-        # кадр з початку відео роблю в потоці, щоб інтерфейс не вис
-        # токен росте при кожній зміні відео, тому пізній результат від старого відео ігнорую
+        # кадр з початку відео роблю в потоці
+        # токен росте при кожній зміні відео, старий результат ігнорую
         app = App.get_running_app()
         self._preview_token += 1
         token = self._preview_token
@@ -2427,7 +2771,7 @@ class MainScreen(Screen):
         thread.start()
 
     def _make_preview(self, video_path, save_path, token):
-        # це біжить у потоці, тому інтерфейс тут не чіпаю
+        # працює в потоці
         try:
             ok = save_video_preview(video_path, save_path)
         except Exception as error:
@@ -2437,7 +2781,7 @@ class MainScreen(Screen):
 
     def _on_preview_ready(self, save_path, ok, token):
         if token != self._preview_token or not ok:
-            # відео вже інше або кадр не вийшов, файл (якщо є) не потрібен
+            # відео вже інше або кадр не вийшов - видаляю файл
             delete_file_quiet(save_path)
             return
         self.preview_path = save_path
@@ -2456,38 +2800,96 @@ class MainScreen(Screen):
         haptic_feedback(amplitude=0.9, duration_ms=60)
 
     def choose_video_from_gallery(self):
-        # під час аналізу нове відео не беру, бо старе ще читається
-        if self.is_running:
+        # під час аналізу і завантаження нове відео не беру
+        # поки галерея відкрита, на екрані нічого не міняю
+        if self.is_running or self.video_loading:
             return
-        self._start_video_loading("gallery_btn_text")
-        open_native_video_picker_gallery(self._on_video_selected)
+        self._load_token += 1
+        token = self._load_token
+        open_native_video_picker_gallery(
+            on_done=lambda path, failed: self._on_video_loaded(path, failed, token),
+            on_start=lambda name, total: self._on_video_load_started(name, total, token),
+            on_progress=lambda copied, total: self._on_video_load_progress(copied, total, token),
+            is_cancelled=lambda: token != self._load_token,
+        )
 
-    def _start_video_loading(self, active_btn_property):
-        # блокую кнопки вибору і пишу "Завантаження..." на натиснутій,
-        # поки копіюється файл (для великих відео довго)
-        app = App.get_running_app()
+    def _on_video_load_started(self, name, total, token):
+        # файл обрано, почалось копіювання: галочку ховаю, пишу ім'я і відсотки
+        if token != self._load_token:
+            return
+        self.video_loading = True
+        self._loading_name = name
+        self._loading_percent = 0 if total and total > 0 else -1
+        self._start_load_bar(not (total and total > 0))
         self.ids.choose_gallery_btn.disabled = True
         self.show_status("")
-        setattr(self, active_btn_property, app.t("loading_video"))
+        self._update_file_label()
+        self._animate_check()
 
-    def _on_video_selected(self, path):
-        # викликається і з нативного пікера (андроїд), і з плаєра (тест на компі),
-        # в обох випадках з головного потоку
-        # path може бути нан (скасував або провайдер не віддав дані),
-        # на цьому раніше падало os.path.basename(None), тепер просто повідомлення
-        Clock.schedule_once(lambda dt: self._apply_video_selection(path))
+    def _on_video_load_progress(self, copied, total, token):
+        if token != self._load_token or not self.video_loading:
+            return
+        if total and total > 0:
+            self._loading_percent = max(0, min(99, int(copied * 100 / total)))
+            if self.load_unknown:
+                self._start_load_bar(False)
+            Animation.cancel_all(self, "load_fraction")
+            Animation(load_fraction=copied / total, duration=0.2, t="out_quad").start(self)
+        else:
+            self._loading_percent = -1
+        self._update_file_label()
+
+    def _start_load_bar(self, unknown):
+        # смужка під іменем файлу: відсотки або шматок, що бігає туди-сюди
+        Animation.cancel_all(self, "load_sweep", "load_alpha", "load_fraction")
+        self.load_unknown = unknown
+        self.load_fraction = 0
+        self.load_sweep = 0
+        Animation(load_alpha=1, duration=0.2).start(self)
+        if unknown and motion.is_on():
+            sweep = Animation(load_sweep=1, duration=0.9, t="in_out_sine")
+            sweep += Animation(load_sweep=0, duration=0.9, t="in_out_sine")
+            sweep.repeat = True
+            sweep.start(self)
+
+    def _stop_load_bar(self):
+        Animation.cancel_all(self, "load_sweep", "load_alpha", "load_fraction")
+        Animation(load_alpha=0, duration=0.2).start(self)
+
+    def _finish_video_loading(self):
+        # повертаю екран до старого відео (або до "файл не обрано")
+        self.video_loading = False
+        self._loading_name = ""
+        self._loading_percent = -1
+        self._stop_load_bar()
+        self.ids.choose_gallery_btn.disabled = False
+        self._update_file_label()
+        self._animate_check()
+
+    def _on_video_loaded(self, path, failed, token):
+        # кінець завантаження, з головного потоку
+        app = App.get_running_app()
+        if token != self._load_token:
+            # завантаження скасоване, видаляю копію з picked_videos
+            if path and platform == "android":
+                delete_file_quiet(path)
+            return
+        self._finish_video_loading()
+        if not path:
+            # закрили галерею без вибору - лишаю старе відео без помилки
+            if failed:
+                self.show_status(app.t("status_video_load_failed"), key="status_video_load_failed")
+            return
+        self._apply_video_selection(path)
 
     def _apply_video_selection(self, path):
         app = App.get_running_app()
-
-        self.ids.choose_gallery_btn.disabled = False
-        self._reset_choose_buttons_text()
 
         if not path or not os.path.exists(path):
             self.show_status(app.t("status_video_open_failed"), key="status_video_open_failed")
             return
 
-        # довжину беру з заголовка файлу, це швидко
+        # довжину беру з заголовка файлу
         try:
             duration_sec = get_video_duration_sec(path)
         except ValueError:
@@ -2518,13 +2920,45 @@ class MainScreen(Screen):
 
     def on_is_running(self, instance, value):
         # ківі сам викликає це, коли міняється is_running
-        # поки йде аналіз, екран не гасне (інакше телефон засне і аналіз зупиниться)
+        # поки йде аналіз, екран не гасне
         set_keep_screen_on(value and not analysis_service.RUNS_IN_SERVICE)
+        if value:
+            self._start_shimmer()
+        else:
+            self._stop_shimmer()
+
+    def _start_shimmer(self):
+        # блик повільно проходить по тексту статусу, поки йде аналіз
+        Animation.cancel_all(self, "shimmer_pos", "shimmer_alpha")
+        if not motion.is_on():
+            self.shimmer_alpha = 0
+            return
+        self.shimmer_pos = 0
+        Animation(shimmer_alpha=1, duration=0.25).start(self)
+        sweep = Animation(shimmer_pos=1, duration=1.6, t="in_out_sine")
+        sweep += Animation(duration=0.6)
+        sweep += Animation(shimmer_pos=0, duration=0)
+        sweep.repeat = True
+        sweep.start(self)
+
+    def _stop_shimmer(self):
+        Animation.cancel_all(self, "shimmer_pos", "shimmer_alpha")
+        Animation(shimmer_alpha=0, duration=0.2).start(self)
+
+    def on_enter(self, *args):
+        # навчання при першому вході на головний екран
+        Clock.unschedule(self._maybe_start_tutorial)
+        Clock.schedule_once(self._maybe_start_tutorial, 1.0)
+
+    def _maybe_start_tutorial(self, dt=None):
+        if settings_store.load_settings().get("tutorial_shown", False):
+            return
+        App.get_running_app().start_tutorial()
 
     def _accept_video(self, path):
         self._set_video_path(path)
         self.show_status("")
-        # старі копії відео більше не потрібні, лишається тільки це
+        # лишаю тільки копію цього відео
         cleanup_picked_videos(App.get_running_app(), [path])
 
     def select_mode(self, mode):
@@ -2561,7 +2995,7 @@ class MainScreen(Screen):
 
     def prompt_filter(self, substring, from_undo):
         # фільтр для TextInput: поле не приймає символи понад MAX_CHARS_IN_PROMPT
-        # (і при наборі, і при вставці: вставка обрізається до вільного місця)
+        # (і при наборі, і при вставці)
         room = MAX_CHARS_IN_PROMPT - len(self.ids.prompt_input.text)
         if room <= 0:
             return ""
@@ -2578,12 +3012,17 @@ class MainScreen(Screen):
     def clear_all(self):
         app = App.get_running_app()
 
-        # якщо зараз іде нарізка або запит до джеміні, збільшую покоління
-        # потік допрацює у себе, але коли спробує оновити статус чи показати
-        # результат, перевірка покоління його відхилить
-        # тому "Очистити все" працює ще й як "Скасувати"
+        # збільшую покоління, старий потік відкидається
+        # "Очистити все" працює ще й як "Скасувати"
         was_running = self.is_running
         self._analysis_generation += 1
+
+        # завантаження відео теж скасовую
+        self._load_token += 1
+        self._stop_load_bar()
+        self.video_loading = False
+        self._loading_name = ""
+        self._loading_percent = -1
         if was_running:
             self._stop_job()
         else:
@@ -2623,7 +3062,7 @@ class MainScreen(Screen):
             self.start_analysis()
 
     def cancel_analysis(self):
-        # збільшую покоління, тоді нарізка і запити самі зупиняться (is_cancelled)
+        # збільшую покоління, нарізка і запити зупиняються (is_cancelled)
         app = App.get_running_app()
         self._analysis_generation += 1
         self._stop_job()
@@ -2634,10 +3073,13 @@ class MainScreen(Screen):
     def start_analysis(self, skip_network_check=False):
         app = App.get_running_app()
 
-        # відео лишається обраним після аналізу, тому для повторного аналізу
-        # його не треба вантажити знову
-        # але файл міг зникнути (наприклад після перезапуску апки копії чистяться),
-        # тоді кажу обрати його знову
+        # поки нове відео вантажиться, аналіз не запускаю
+        if self.video_loading:
+            self.show_status(app.t("status_video_still_loading"), key="status_video_still_loading")
+            return
+
+        # відео лишається обраним після аналізу
+        # файл міг зникнути - кажу обрати знову
         if self.video_path and not os.path.exists(self.video_path):
             self._set_video_path(None)
 
@@ -2654,7 +3096,7 @@ class MainScreen(Screen):
             self.show_status(app.t("status_write_query"), key="status_write_query")
             return
 
-        # довший за ліміт запит не обрізаю мовчки: аналіз не стартує, показую попередження
+        # запит довший за ліміт - аналіз не стартує, показую попередження
         if len(prompt_text) > MAX_CHARS_IN_PROMPT:
             self.show_status(
                 app.t("status_prompt_too_long", max=MAX_CHARS_IN_PROMPT),
@@ -2662,7 +3104,7 @@ class MainScreen(Screen):
             )
             return
 
-        # мобільна мережа: кадрів іде багато, питаю підтвердження (один раз на запуск)
+        # мобільна мережа: питаю підтвердження (один раз на запуск)
         if not skip_network_check and thermal_guard.is_mobile_network():
             ConfirmModal(
                 message_text=thermal_guard.text("net_mobile_warning", app.loc.language),
@@ -2679,15 +3121,15 @@ class MainScreen(Screen):
         else:
             thinking_level, max_frames, media_resolution = DETAIL_LEVELS[int(self.detail_level_index)]
 
-        # для вбудованого ключа тип завжди "free" (він мій, безкоштовний),
-        # вибраний тип враховую тільки якщо користувач поставив свій ключ
+        # для вбудованого ключа тип завжди "free",
+        # вибраний тип тільки для свого ключа
         api_tier = app.api_tier if app.using_custom_key else "free"
 
         self.is_running = True
         self.show_status(app.t("status_cutting_frames"), key="status_cutting_frames")
         self.analysis_progress = 5
 
-        # старий звіт стираю одразу, щоб не плутати зі свіжим
+        # старий звіт стираю одразу
         self.has_report = False
         self.results = []
         self.current_screenshot_index = None
@@ -2697,14 +3139,13 @@ class MainScreen(Screen):
         self.ids.screenshot_image.opacity = 0
 
         generation = self._analysis_generation
-        # аналіз іде в foreground-сервісі (service.py), а не в потоці апки:
-        # згорнули апку чи вимкнули екран, аналіз живе далі
+        # аналіз іде в форграунд-сервісі (service.py)
         self._launch_job(prompt_text, app.loc.language, generation, self.video_path,
                          max_frames, thinking_level, media_resolution, api_tier)
 
     # ------------------------------------------------------------------
-    # фоновий аналіз: роботу робить foreground-сервіс (service.py),
-    # тут тільки запуск, скасування і показ стану з status.json за таймером
+    # фоновий аналіз у форграунд-сервісі (service.py),
+    # тут запуск, скасування і стан з status.json за таймером
     # ------------------------------------------------------------------
     JOB_POLL_SEC = 0.5
     JOB_START_TIMEOUT_SEC = 25
@@ -2718,8 +3159,7 @@ class MainScreen(Screen):
         return analysis_service.job_dir_for(App.get_running_app().user_data_dir)
 
     def _start_service_later(self, job_dir, generation, extra_delay=0.0):
-        # старий процес сервісу після зупинки гине не миттєво, а повторний старт у цей
-        # момент p4a мовчки ігнорує ("service exists, do not start again")
+        # чекаю, поки старий процес сервісу помре, перед новим стартом
         delay = max(extra_delay, self._service_busy_until - time.time(), 0.0)
 
         def start(dt):
@@ -2737,7 +3177,7 @@ class MainScreen(Screen):
     def _launch_job(self, prompt_text, language, generation, video_path,
                     max_frames, thinking_level, media_resolution, api_tier):
         app = App.get_running_app()
-        request_notification_permission()
+        self._check_notifications()
         spec = {
             "video_path": video_path,
             "prompt_text": prompt_text,
@@ -2760,6 +3200,26 @@ class MainScreen(Screen):
         self._begin_polling(generation)
         self._start_service_later(job_dir, generation)
 
+    def _check_notifications(self):
+        # ф-ція перевірки сповіщень при старті аналізу
+        # сповіщення вимкнені - один раз підказка з кнопкою в налаштування, аналіз іде далі
+        if request_notification_permission():
+            return
+        settings = settings_store.load_settings()
+        if settings.get("notify_hint_shown"):
+            return
+        app = App.get_running_app()
+        if not analysis_service.notifications_blocked(app.loc.language):
+            return
+        settings_store.save_settings({"notify_hint_shown": True})
+        ConfirmModal(
+            message_text=app.t("notify_hint_text"),
+            on_confirm=open_notification_settings,
+            yes_text=app.t("notify_hint_open"),
+            no_text=app.t("notify_hint_later"),
+            yes_color=list(app.palette["accent"]),
+        ).open()
+
     def _begin_polling(self, generation):
         self._end_polling()
         self._job_generation = generation
@@ -2774,7 +3234,6 @@ class MainScreen(Screen):
 
     def _stop_job(self):
         # "Зупинити" / "Очистити все": прапор скасування і зупинка процесу сервісу
-        # (процес вбиваю, бо запит до джеміні може висіти до 2 хвилин)
         self._end_polling()
         job_dir = self._job_dir()
         old_id = (analysis_service.read_job(job_dir) or {}).get("job_id")
@@ -2783,7 +3242,7 @@ class MainScreen(Screen):
         self._service_busy_until = time.time() + analysis_service.RESTART_GUARD_SEC
 
         def cleanup(dt):
-            # якщо за цей час уже стартував новий аналіз, його теку не чіпаю
+            # теку нового аналізу не чіпаю
             current = (analysis_service.read_job(job_dir) or {}).get("job_id")
             if current == old_id:
                 analysis_service.clear_job(job_dir)
@@ -2809,7 +3268,7 @@ class MainScreen(Screen):
         self._end_polling()
         self._service_busy_until = time.time() + analysis_service.RESTART_GUARD_SEC
         if state == analysis_service.STATE_DONE:
-            self._job_done(generation)
+            self._job_done(generation, bool(status.get("notified")))
         elif state in (analysis_service.STATE_FAILED, analysis_service.STATE_TIMEOUT):
             self._job_failed(status.get("error") or {}, generation)
         return False
@@ -2830,7 +3289,8 @@ class MainScreen(Screen):
         if isinstance(progress, (int, float)) and progress > self.analysis_progress:
             self.analysis_progress = progress
 
-    def _job_done(self, generation):
+    def _job_done(self, generation, notified=False):
+        # notified=True: сервіс уже показав сповіщення зі звуком, вдруге не вібрую
         app = App.get_running_app()
         job_dir = self._job_dir()
         result = analysis_service.read_result(job_dir)
@@ -2840,12 +3300,18 @@ class MainScreen(Screen):
         self._show_results(
             result.get("results") or [], result.get("prompt_text") or "", generation,
             int(result.get("failed_batches") or 0), bool(result.get("quota_hit")),
+            vibrate=not notified,
         )
+        # звіт на екрані, сповіщення вже не потрібне
+        if notified:
+            analysis_service.cancel_result_notification()
         analysis_service.clear_job(job_dir)
 
     def _job_failed(self, error, generation):
         if self._is_cancelled(generation):
             return
+        # причина вже на екрані, сповіщення прибираю
+        analysis_service.cancel_result_notification()
         app = App.get_running_app()
         language = app.loc.language
         error_type = error.get("type")
@@ -2862,7 +3328,7 @@ class MainScreen(Screen):
         self.show_status(text, key="status_error")
         self.is_running = False
         self.analysis_progress = 0
-        # чекпойнт є: пропоную продовжити з місця зупинки, а не з нуля
+        # чекпойнт є: пропоную продовжити з місця зупинки
         if analysis_service.can_resume(self._job_dir()):
             ConfirmModal(
                 message_text=analysis_service.ui_text("resume_question", language),
@@ -2872,8 +3338,7 @@ class MainScreen(Screen):
     def _resume_job(self):
         app = App.get_running_app()
         job_dir = self._job_dir()
-        # скільки ще почекати, поки старий процес сервісу точно помре (до prepare_resume,
-        # бо він перезаписує status.json разом із finished_at)
+        # скільки ще почекати старий процес сервісу (до prepare_resume)
         wait = analysis_service.RESTART_GUARD_SEC - analysis_service.seconds_since_finished(job_dir)
         if not analysis_service.prepare_resume(job_dir):
             return
@@ -2881,12 +3346,12 @@ class MainScreen(Screen):
         self.is_running = True
         self.show_status(app.t("status_cutting_frames"), key="status_cutting_frames")
         self.analysis_progress = 5
-        request_notification_permission()
+        self._check_notifications()
         self._begin_polling(generation)
         self._start_service_later(job_dir, generation, extra_delay=max(0.0, wait))
 
     def _reattach_job(self):
-        # апку відкрили знову, а сервіс міг далі працювати або вже закінчити
+        # апку відкрили знову, підхоплюю стан сервісу
         if self.is_running:
             return
         job_dir = self._job_dir()
@@ -2908,7 +3373,7 @@ class MainScreen(Screen):
             self._apply_job_status(status, generation)
             self._begin_polling(generation)
         elif state == analysis_service.STATE_DONE:
-            self._job_done(generation)
+            self._job_done(generation, bool(status.get("notified")))
         elif state in (analysis_service.STATE_FAILED, analysis_service.STATE_TIMEOUT):
             self._job_failed(status.get("error") or {}, generation)
         else:
@@ -2924,29 +3389,29 @@ class MainScreen(Screen):
         self.is_running = False
         self.analysis_progress = 0
 
-    def _show_results(self, results, prompt_text, generation, failed_batches=0, quota_hit=False):
+    def _show_results(self, results, prompt_text, generation, failed_batches=0, quota_hit=False,
+                      vibrate=True):
         if self._is_cancelled(generation):
             return
 
         app = App.get_running_app()
 
-        haptic_feedback_report_ready()
+        if vibrate:
+            haptic_feedback_report_ready()
 
         # звіт є (навіть якщо "нічого не знайдено"), підказку ховаю
         self.has_report = True
 
-        # відео після аналізу НЕ скидаю: воно лишається обраним, щоб можна було
-        # запустити аналіз ще раз з іншим запитом без повторного вибору файлу,
-        # *щоб не забути* (раніше тут стиралась копія і скидався video_path)
+        # відео після аналізу лишається обраним *щоб не забути*
 
         self.is_running = False
 
         if quota_hit:
-            # добовий ліміт, кажу саме про нього, а не просто "пачки не пройшли"
+            # добовий ліміт
             status_key = "status_done_quota"
             status_text = app.t(status_key, count=len(results))
         elif failed_batches:
-            # частина пачок не пройшла, кажу про це чесно
+            # частина пачок не пройшла
             status_key = "status_done_partial"
             status_text = app.t(status_key, count=len(results), failed=failed_batches)
         else:
@@ -2956,10 +3421,8 @@ class MainScreen(Screen):
 
         self.results = results
 
-        # коротка пауза на 100%, щоб встиг побачити, потім піл ховається
-        # інакше прогрес завис би на 100% назавжди
-        # перевіряю покоління і is_running, бо якщо за 0.6с запустили новий аналіз,
-        # то не можна обнулити його прогрес, щоб не забути цю гонку
+        # пауза на 100%, потім піл ховається
+        # перевіряю покоління і is_running
         self.analysis_progress = 100
 
         def hide_progress(dt):
@@ -2978,10 +3441,7 @@ class MainScreen(Screen):
                 text=app.t("nothing_found_list"), color=app.palette["text_muted"],
                 size_hint_y=None, halign="left", valign="top",
             )
-            # без text_size лейбл не переносить рядки, і в вузькій лівій колонці
-            # довгий текст вилазив за скролвью
-            # text_size вішаю на ширину колонки, а висоту на texture_size,
-            # щоб блок сам розтягувався під кількість рядків
+            # text_size на ширину колонки, висота від texture_size
             nothing_found_label.bind(
                 width=lambda inst, w: setattr(inst, "text_size", (w, None)),
                 texture_size=lambda inst, ts: setattr(inst, "height", ts[1]),
@@ -2995,7 +3455,7 @@ class MainScreen(Screen):
         result_buttons = []
         for index, result in enumerate(results):
             # у списку тільки час, фіксована висота
-            # повний опис від ШІ показується справа після вибору (description_label)
+            # опис від ШІ справа після вибору (description_label)
             btn = ReportItemButton(
                 time_text=result["time_str"],
                 size_hint_y=None,
@@ -3007,9 +3467,8 @@ class MainScreen(Screen):
 
         self.show_result(0)
 
-        # чіпи виринають по черзі, але тільки перші 12, щоб довгий список
-        # не з'являвся занадто довго
-        fade_in_widgets(result_buttons[:12], first_delay=0.05, step=0.05, duration=0.22)
+        # чіпи виринають по черзі, тільки перші 8
+        fade_in_widgets(result_buttons[:8], first_delay=0.03, step=0.04, duration=0.2)
 
     def show_result(self, index):
         if not (0 <= index < len(self.results)):
@@ -3031,9 +3490,8 @@ class MainScreen(Screen):
         Animation(opacity=1, duration=0.18).start(image)
 
     def open_lightbox(self, path):
-        # current_screenshot_index ставиться в show_result() при виборі пункту,
-        # тому тут він завжди той кадр, по якому клікнули
-        # індекс може бути нан, тому перевіряю його окремо, інакше results[None] падає
+        # current_screenshot_index ставиться в show_result()
+        # індекс може бути нан
         result = None
         index = self.current_screenshot_index
         if self.results and index is not None and 0 <= index < len(self.results):
@@ -3055,8 +3513,7 @@ class LookBackApp(App):
     theme_name = StringProperty("auto")
     language = StringProperty("ua")
     palette = DictProperty(theme.DARK)
-    # сила вібрації (амплітуда 0..1), раніше звалось "vibration" і було
-    # тривалістю в секундах
+    # сила вібрації (амплітуда 0..1)
     vibration_strength = NumericProperty(0.6)
     vibration_enabled = BooleanProperty(True)
     # тип ейпіай ключа: "free" або "paid" (від нього кількість потоків запитів)
@@ -3072,11 +3529,15 @@ class LookBackApp(App):
 
     loc = None
 
+    # тру поки на екрані навчання
+    tutorial_open = False
+
     # тру якщо мову обрав сам користувач (кнопки UA/EN в меню)
-    # поки фолс, кожен запуск беру мову телефона: українська система дає UA, інша дає EN
+    # поки фолс, беру мову телефона
     language_manual = False
 
     def build(self):
+        motion.refresh()
         request_android_permissions()
         register_video_picker_listener()
 
@@ -3103,10 +3564,9 @@ class LookBackApp(App):
         Window.clearcolor = self.palette["bg"]
 
         migrate_legacy_screenshots(self)
-        # чищу кеш кадрів, який лишився, якщо апку вбили посеред аналізу
+        # чищу кеш кадрів від убитого аналізу
         cleanup_cache_folders(get_screenshots_dir(self))
-        # копії відео з минулого запуску не потрібні, крім відео аналізу,
-        # який іде в сервісі або може бути продовжений
+        # копії відео з минулого запуску видаляю, крім відео аналізу в сервісі
         cleanup_picked_videos(
             self, analysis_service.videos_to_keep(analysis_service.job_dir_for(self.user_data_dir)))
         clear_preview_folder(self)
@@ -3114,6 +3574,7 @@ class LookBackApp(App):
         Window.bind(size=self._on_window_size)
         self._on_window_size(Window, Window.size)
         Clock.schedule_once(self._update_safe_insets, 0.3)
+        Clock.schedule_once(lambda dt: self.apply_status_bar(), 0.3)
 
         sm = ScreenManager(transition=FadeTransition(duration=0.18))
         sm.add_widget(WelcomeScreen(name="welcome"))
@@ -3132,7 +3593,7 @@ class LookBackApp(App):
         return sm
 
     def open_settings(self):
-        # захист від подвійного відкриття (кнопка + свайп від краю одночасно)
+        # захист від подвійного відкриття
         current = getattr(self, "_menu_modal", None)
         if current is not None and getattr(current, "_is_open", False):
             return
@@ -3172,7 +3633,7 @@ class LookBackApp(App):
     def delete_all_data(self):
         # кнопка "Видалити всі дані" в меню, ф-ція така, не забути її
         # стираю історію кадрів, свій ключ, налаштування, копії відео і поточний звіт
-        # після цього апка як щойно встановлена, показую привітання
+        # після цього показую привітання
         main_screen = self.root.get_screen("main")
         main_screen.clear_all()
         analysis_service.clear_job(analysis_service.job_dir_for(self.user_data_dir))
@@ -3193,14 +3654,14 @@ class LookBackApp(App):
         delete_api_tier_file(self.user_data_dir)
         settings_store.delete_settings()
 
-        # скидаю стан апки до заводського (в файл вже нічого не пишу,
-        # бо щойно його видалив)
+        # скидаю стан апки до заводського
         self.api_tier = "free"
         self.vibration_strength = 0.6
         self.vibration_enabled = True
         self.theme_name = "auto"
         self.palette = theme.resolve("auto")
         Window.clearcolor = self.palette["bg"]
+        self.apply_status_bar()
         self.language_manual = False
         self._apply_language(detect_system_language())
         self.refresh_key_state()
@@ -3223,7 +3684,7 @@ class LookBackApp(App):
         self.stop()
 
     def safe_set_language(self, lang):
-        # тап по UA / EN в меню, з цього моменту мова ручна і мову телефона не слухаю
+        # тап по UA / EN в меню, мова стає ручною
         self.language_manual = True
         self.set_language(lang)
 
@@ -3245,10 +3706,7 @@ class LookBackApp(App):
     def _persist_settings(self):
         # ф-ція збереження налаштувань, не забути її
         # зберігаю тему, мову, силу вібрації і вібрацію вкл/викл
-        # мову пишу тільки якщо її обрав сам користувач, інакше None,
-        # щоб далі слідувати мові телефона
-        # save_settings() тепер зливає дані зі старим файлом, тому
-        # welcome_shown і рівень "Детально" не губляться
+        # мову пишу, тільки якщо її обрав користувач, інакше None
         settings_store.save_settings({
             "theme": self.theme_name,
             "language": self.language if self.language_manual else None,
@@ -3259,7 +3717,7 @@ class LookBackApp(App):
     def t(self, key, **kwargs):
         return self.loc.t(key, **kwargs)
 
-    # скільки разів уже перечитував відступи, поки getRootWindowInsets() повертав None
+    # скільки разів перечитував відступи
     _insets_retries = 0
 
     def _on_window_size(self, window, size):
@@ -3274,10 +3732,8 @@ class LookBackApp(App):
         self.safe_left = left
         self.safe_right = right
 
-        # на старті getRootWindowInsets() може віддати None, тоді get_safe_insets()
-        # повертає нулі і кнопка "Назад" влазить під статус-бар.
-        # на андроїді верхній відступ майже ніколи не нульовий, тому нуль = ще не готово,
-        # пробую ще раз (до 15 разів з кроком 0.3с)
+        # на старті getRootWindowInsets() може дати None, тоді пробую ще раз
+        # (до 15 разів з кроком 0.3с)
         if platform == "android" and top == 0 and self._insets_retries < 15:
             self._insets_retries += 1
             Clock.unschedule(self._update_safe_insets)
@@ -3287,14 +3743,41 @@ class LookBackApp(App):
         self.theme_name = theme_name
         self.palette = theme.resolve(theme_name)
         Window.clearcolor = self.palette["bg"]
+        self.apply_status_bar()
         self._persist_settings()
 
+    def apply_status_bar(self):
+        # іконки статус-бару під поточну тему
+        set_status_bar_icons(self.palette["status_bar_light_icons"], self.palette["bg"])
+
+    def on_resume(self):
+        # знову ставлю іконки статус-бару і читаю, чи увімкнені анімації
+        self.apply_status_bar()
+        motion.refresh()
+        return True
+
+    def start_tutorial(self, force=False, attempt=0):
+        # ф-ція навчання, не забути її
+        # не під час аналізу, не поверх вікон і не двічі
+        # з меню (force) чекаю, поки меню закриється, до 10 спроб
+        if self.tutorial_open or self.root is None or self.root.current != "main":
+            return
+        main_screen = self.root.get_screen("main")
+        if main_screen.is_running:
+            if force:
+                main_screen.show_status(self.t("tutorial_busy"), key="tutorial_busy")
+            return
+        for child in Window.children:
+            if isinstance(child, ModalView):
+                if force and attempt < 10:
+                    Clock.schedule_once(
+                        lambda dt: self.start_tutorial(force=True, attempt=attempt + 1), 0.1)
+                return
+        settings_store.save_settings({"tutorial_shown": True})
+        tutorial.start(main_screen)
+
     def _apply_language(self, language):
-        # порядок важливий *щоб не забути*: спочатку self.loc (звичайний
-        # об'єкт, кв не перемальовує), і тільки потім self.language (property,
-        # її зміна змушує кв перечитати app.t(...) по всьому екрану)
-        # якщо навпаки, кв читає тексти ще зі старої мови, і підсвітка кнопки
-        # стрибає на нову мову, а тексти лишаються старі, це був баг "інверсії" UA/EN
+        # порядок важливий *щоб не забути*: спочатку self.loc, потім self.language
         self.loc.set_language(language)
         self.language = language
 
@@ -3313,10 +3796,8 @@ class LookBackApp(App):
         self.root.current = "main"
 
     def on_stop(self):
-        # ківі викликає при закритті апки, зупиняю аналіз, щоб телефон не грівся
-        # потоки джеміні не демонічні, тому пайтон чекав би запит до 120 с
-        # якщо аналіз ще йшов, даю 3 с на нормальне закриття, потім вбиваю процес
-        # таймер демонічний, тож якщо апка закриється сама, він просто зникне
+        # ківі викликає при закритті апки, зупиняю аналіз
+        # якщо аналіз ще йшов, даю 3 с на закриття, потім вбиваю процес
         was_running = False
         try:
             main_screen = self.root.get_screen("main")
@@ -3326,8 +3807,7 @@ class LookBackApp(App):
             pass
 
         if was_running and not analysis_service.RUNS_IN_SERVICE:
-            # тільки десктоп: там аналіз іде потоком у цьому процесі. на андроїді
-            # аналіз живе в окремому процесі сервісу і закриття апки його не зупиняє
+            # тільки десктоп: аналіз іде потоком у цьому процесі
             analysis_service.request_cancel(analysis_service.job_dir_for(self.user_data_dir))
             killer = threading.Timer(EXIT_GRACE_SEC, lambda: os._exit(0))
             killer.daemon = True

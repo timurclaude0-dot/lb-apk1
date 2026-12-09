@@ -15,9 +15,8 @@
 # авторства заборонені. Повні умови — у файлі LICENSE.
 # =============================================================================
 
-# усі тексти беру через app.t(...), а не через "ua" / "en" в самому кв
-# вираз "app.language and app.t(...)" потрібен, щоб кв перечитував текст
-# при зміні мови (app.language він відстежує, а сам app.t ні), *щоб не забути*
+# усі тексти через app.t(...)
+# вираз "app.language and app.t(...)" для зміни мови *щоб не забути*
 
 
 # =============================================================================
@@ -34,9 +33,7 @@
 
 <Card@BoxLayout>:
     # скруглена картка, в ній групую блоки екрана
-    # висоту тут не ставлю, її кожна картка ставить сама, бо якщо в базі
-    # висота прив'язана до minimum_height, то константа в екземплярі
-    # перебивалась би при кожній зміні дітей
+    # висоту ставить кожна картка сама
     orientation: "vertical"
     size_hint_y: None
     padding: [dp(14), dp(12)]
@@ -50,9 +47,8 @@
             radius: [dp(18)]
 
 <ProgressPill@Widget>:
-    # капсула-індикатор прогресу аналізу (0..100), як заряд у статус-барі
-    # порожня доріжка - колір surface_alt з палітри, заливка зелена
-    # зелений фіксований, не з палітри, щоб однаково читався на обох темах
+    # капсула-індикатор прогресу аналізу (0..100)
+    # порожня доріжка - surface_alt, заливка зелена
     progress: 0
     size_hint_y: None
     height: dp(14)
@@ -67,10 +63,9 @@
             rgba: (0.20, 0.78, 0.38, 1)
         RoundedRectangle:
             pos: self.pos
-            # ширина заливки завжди пропорційна прогресу, без штучного дна
+            # ширина заливки пропорційна прогресу
             size: [self.width * min(max(self.progress, 0), 100) / 100.0, self.height]
-            # радіус беру від реальної ширини заливки, бо на малих відсотках
-            # кути не влазять і ківі малює криво, щоб не забути
+            # радіус від реальної ширини заливки *щоб не забути*
             radius: [min(self.height / 2, self.width * min(max(self.progress, 0), 100) / 100.0 / 2)]
 
 <VibrationSlider>:
@@ -91,8 +86,7 @@
             pos: (self.x + self.thumb_radius, self.center_y - self.track_height / 2)
             size: (max(self.thumb_x - (self.x + self.thumb_radius), 0), self.track_height)
             radius: [self.track_height / 2]
-        # сам кружок, заливка кольором поверхні: в темній темі кружок темний
-        # з синім обідком, а в світлій білий з синім обідком
+        # сам кружок, заливка кольором поверхні, синій обідок
         Color:
             rgba: app.palette["surface"]
         Ellipse:
@@ -106,8 +100,8 @@
 
 <DetailLevelSlider>:
     # повзунок рівнів "Детально", 4 позиції
-    # все основне малюється правилом VibrationSlider (воно діє і на дочірній клас),
-    # тут додаю тільки точки-зупинки під доріжкою
+    # основне малює правило VibrationSlider,
+    # тут тільки точки-зупинки під доріжкою
     # вільні рівні сині, заблоковані (Високий, Максимальний) приглушені
     height: dp(36)
     canvas.before:
@@ -133,8 +127,7 @@
             size: (dp(8), dp(8))
 
 <ToggleSwitch>:
-    # свій перемикач замість стандартного Switch з ківі (той "ON" з атласу
-    # не перефарбувати і він виглядав чужим)
+    # свій перемикач вкл/викл
     # кружок їздить по knob_pos (0..1), його анімує ToggleSwitch.on_active в main
     size_hint: (None, None)
     size: (dp(52), dp(30))
@@ -152,7 +145,7 @@
             size: (self.height - dp(6), self.height - dp(6))
 
 <LockIcon@Widget>:
-    # маленький замочок, малюю сам, бо символ замка в шрифті може бути тофу
+    # маленький замочок на канвасі
     # дужка це контур скругленого прямокутника, а корпус зверху перекриває її низ
     size_hint: (None, None)
     size: (dp(14), dp(16))
@@ -200,7 +193,7 @@
             size: self.size
             radius: [dp(16)]
         # обводка навколо кнопки, коли highlight
-        # pulse їздить від 0 до 1 і назад, тому обводка то стискається, то роздувається
+        # pulse від 0 до 1 і назад
         Color:
             rgba: (app.palette["ring"][0], app.palette["ring"][1], app.palette["ring"][2], (0.55 + 0.45 * self.pulse) if self.highlight else 0)
         Line:
@@ -236,7 +229,7 @@
 
 <SegmentButton>:
     # одна половинка перемикача "Швидкий | Детально"
-    # фону тут нема, синю підсвітку малює і рухає сам ModeSwitch
+    # синю підсвітку малює ModeSwitch
     background_normal: ""
     background_down: ""
     background_color: 0, 0, 0, 0
@@ -266,7 +259,7 @@
             radius: [dp(11)]
 
     SegmentButton:
-        # назва і дрібний підпис під нею (markup, щоб другий рядок був меншим)
+        # назва і дрібний підпис під нею (markup)
         markup: True
         halign: "center"
         text: (app.t("mode_fast") + "\n[size=11sp]" + app.t("mode_fast_hint") + "[/size]") if app.language else ""
@@ -346,7 +339,7 @@
         valign: "middle"
 
 <MenuIconButton>:
-    # кнопка меню зліва зверху, три лінії малюю на канвасі (без шрифту)
+    # кнопка меню зліва зверху, три лінії на канвасі
     background_normal: ""
     background_down: ""
     background_color: 0, 0, 0, 0
@@ -383,11 +376,11 @@
         PopMatrix
 
 <TrashIconButton>:
-    # кнопка "Очистити все" у вигляді кошика, теж без шрифту
+    # кнопка "Очистити все" у вигляді кошика
     background_normal: ""
     background_down: ""
     background_color: 0, 0, 0, 0
-    # дрібний підпис знизу, щоб не плутати з "Видалити всі дані" в меню
+    # дрібний підпис знизу
     text: app.language and app.t("clear_short")
     font_size: "9sp"
     color: app.palette["text_muted"]
@@ -409,7 +402,7 @@
             pos: self.pos
             size: self.size
             radius: [dp(14)]
-        # зсуваю іконку вгору, щоб унизу влізло слово (після іконки зсув прибираю)
+        # зсуваю іконку вгору під підпис
         Translate:
             y: dp(7)
         Color:
@@ -435,7 +428,7 @@
             points: [self.center_x + dp(2), self.center_y - dp(5), self.center_x + dp(2), self.center_y + dp(2)]
             width: dp(1.4)
             cap: "round"
-        # вертаю зсув назад, щоб підпис стояв внизу
+        # вертаю зсув назад
         Translate:
             y: -dp(7)
     canvas.after:
@@ -443,7 +436,7 @@
 
 <MenuItemButton>:
     # рядок меню зі стрілочкою справа
-    # текст зліва, а відступ роблю через text_size (вужчий за кнопку)
+    # текст зліва, відступ через text_size
     scale: 1.0
     background_normal: ""
     background_down: ""
@@ -478,14 +471,16 @@
         PopMatrix
 
 <ReportItemButton>:
-    # компактний чіп тільки з часом (типу 00:00:09), довгих текстів у списку нема
-    # повний опис від ші в панелі справа (description_label), не забути
+    # компактний чіп тільки з часом (типу 00:00:09)
+    # повний опис від ші в панелі справа (description_label)
     orientation: "horizontal"
     padding: [dp(4), dp(0)]
     on_press: animate_press(self)
     on_release: animate_release(self)
     canvas.before:
         PushMatrix
+        Translate:
+            y: self.rise
         Scale:
             origin: self.center
             x: self.scale
@@ -578,7 +573,7 @@
             x: self.scale
             y: self.scale
         Color:
-            # беру сірий колір з палітри, він вже підходить під обидві теми
+            # сірий колір з палітри
             rgba: app.palette["text_muted"]
         Line:
             circle: (self.center_x, self.center_y, self.width / 2 - dp(1.5))
@@ -752,13 +747,13 @@
 
 
 # =============================================================================
-# екран власного ключа (з меню), раніше це був екран першого запуску
+# екран власного ключа (з меню)
 # =============================================================================
 
 <SetupScreen>:
     BoxLayout:
         orientation: "vertical"
-        padding: [max(dp(24), (self.width - dp(520)) / 2) + app.safe_left, dp(16) + app.safe_top, max(dp(24), (self.width - dp(520)) / 2) + app.safe_right, dp(24) + app.safe_bottom]
+        padding: [max(dp(24), (self.width - dp(520)) / 2) + app.safe_left, dp(10) + app.safe_top, max(dp(24), (self.width - dp(520)) / 2) + app.safe_right, dp(24) + app.safe_bottom]
         spacing: dp(14)
         canvas.before:
             Color:
@@ -769,7 +764,7 @@
 
         BoxLayout:
             # верхній ряд з кнопкою "Назад"
-            # якщо ключа нема зовсім, повертатись нікуди, тоді вона схована
+            # якщо ключа нема зовсім, кнопка схована
             size_hint_y: None
             height: dp(40)
 
@@ -873,7 +868,7 @@
 <MainScreen>:
     BoxLayout:
         orientation: "vertical"
-        padding: [max(dp(14), (self.width - dp(720)) / 2) + app.safe_left, dp(26) + app.safe_top, max(dp(14), (self.width - dp(720)) / 2) + app.safe_right, dp(8) + app.safe_bottom]
+        padding: [max(dp(14), (self.width - dp(720)) / 2) + app.safe_left, dp(10) + app.safe_top, max(dp(14), (self.width - dp(720)) / 2) + app.safe_right, dp(8) + app.safe_bottom]
         spacing: dp(10)
         canvas.before:
             Color:
@@ -883,7 +878,7 @@
                 size: self.size
 
         BoxLayout:
-            # шапка: меню зліва (як на десктопі), назва по центру, кошик справа
+            # шапка: меню зліва, назва по центру, кошик справа
             id: header_row
             size_hint_y: None
             height: dp(46)
@@ -910,19 +905,33 @@
             orientation: "horizontal"
             height: dp(66)
             spacing: dp(12)
+            canvas.after:
+                # тонка смужка знизу картки, поки вантажиться відео
+                Color:
+                    rgba: list(app.palette["surface_alt"][:3]) + [root.load_alpha]
+                RoundedRectangle:
+                    pos: (self.x + dp(14), self.y + dp(5))
+                    size: (self.width - dp(28), dp(3))
+                    radius: [dp(1.5)]
+                Color:
+                    rgba: list(app.palette["accent"][:3]) + [root.load_alpha]
+                RoundedRectangle:
+                    pos: (self.x + dp(14) + ((self.width - dp(28)) * 0.7 * root.load_sweep if root.load_unknown else 0), self.y + dp(5))
+                    size: (((self.width - dp(28)) * 0.3) if root.load_unknown else ((self.width - dp(28)) * root.load_fraction), dp(3))
+                    radius: [dp(1.5)]
 
             AccentButton:
                 id: choose_gallery_btn
-                # пробіли спереду посувають текст вправо, щоб вмістилась іконка камери
+                # пробіли спереду під іконку камери
                 text: "        " + root.gallery_btn_text
                 # обводка пульсує, поки відео не обрано і аналіз не йде
-                highlight: not root.has_video and not root.is_running
+                highlight: not root.has_video and not root.is_running and not root.video_loading
                 font_size: "14sp"
                 size_hint_x: None
                 width: dp(160)
                 on_release: root.choose_video_from_gallery()
                 canvas:
-                    # іконка камери: корпус і об'єктив, малюю сам, бо смайлик у шрифті може бути тофу
+                    # іконка камери: корпус і об'єктив на канвасі
                     Color:
                         rgba: (1, 1, 1, 1)
                     Line:
@@ -936,21 +945,22 @@
 
             RoundedLabel:
                 id: file_label
-                # поки відео нема, надпис жовтий, більший і жирний, щоб було видно з чого почати
-                color: app.palette["text_muted"] if root.has_video else app.palette["warning"]
-                font_size: "13sp" if root.has_video else "15sp"
-                bold: not root.has_video
+                # поки відео нема, надпис жовтий, більший і жирний
+                # під час завантаження показую ім'я і відсотки звичайним текстом
+                color: app.palette["text_muted"] if (root.has_video or root.video_loading) else app.palette["warning"]
+                font_size: "13sp" if (root.has_video or root.video_loading) else "15sp"
+                bold: not (root.has_video or root.video_loading)
                 text_size: self.width, None
                 halign: "left"
                 valign: "middle"
-                # ім'я файлу скорочую зліва, а підказку лишаю повною (вона переноситься)
-                shorten: root.has_video
+                # ім'я файлу скорочую зліва (відсотки лишаються видні), підказку лишаю повною
+                shorten: root.has_video or root.video_loading
                 shorten_from: "left"
 
             Widget:
                 # зелена галочка в колі, виринає коли відео обрано
                 # check_reveal їде від 0 до 1 (його крутить main.py)
-                # зелений фіксований, як у смужки прогресу, щоб однаково читався на обох темах
+                # зелений фіксований
                 size_hint: (None, None)
                 size: (dp(22) * root.check_reveal, dp(22))
                 pos_hint: {"center_y": 0.5}
@@ -1005,7 +1015,7 @@
 
                 TextInput:
                     id: prompt_input
-                    # сіра підказка з прикладом, зникає як тільки починаю писати
+                    # сіра підказка з прикладом
                     hint_text: app.language and app.t("prompt_hint")
                     hint_text_color: app.palette["text_muted"]
                     background_normal: ""
@@ -1022,8 +1032,8 @@
             id: start_btn
             text: (app.t("stop_analysis") if root.is_running else app.t("start_analysis")) if app.language else ""
             danger: root.is_running
-            # без відео кнопка сіра, але тап працює (тоді трясеться "Обрати відео")
-            inactive: not root.has_video and not root.is_running
+            # без відео або поки відео вантажиться кнопка сіра
+            inactive: (not root.has_video or root.video_loading) and not root.is_running
             size_hint_y: None
             height: dp(52)
             on_release: root.start_or_stop()
@@ -1061,8 +1071,7 @@
                 on_pick: root.select_mode(args[1])
 
             BoxLayout:
-                # контейнер бордової кнопки, висота і прозорість їдуть разом з detail_reveal (0..1)
-                # тому кнопка плавно виростає, а все що нижче не смикається
+                # контейнер бордової кнопки, висота і прозорість від detail_reveal (0..1)
                 orientation: "vertical"
                 size_hint_y: None
                 height: dp(54) * root.detail_reveal
@@ -1076,8 +1085,8 @@
                     on_release: root.open_detail_settings()
 
         BoxLayout:
-            # статус на всю ширину, довгий текст нарізки тут вміщається у два рядки
-            # прогрес-бар під ним з'являється тільки коли йде аналіз
+            # статус на всю ширину, до двох рядків
+            # прогрес-бар під ним тільки під час аналізу
             id: status_box
             orientation: "vertical"
             size_hint_y: None
@@ -1093,6 +1102,25 @@
                 text_size: self.width, None
                 size_hint_y: None
                 height: self.texture_size[1] if self.text else 0
+                # блик: смуга, в якій текст світліший, повільно йде зліва направо
+                # shimmer_pos 0..1 і shimmer_alpha крутить main.py
+                canvas.after:
+                    StencilPush
+                    Rectangle:
+                        pos: (self.x - dp(90) + (self.width + dp(90)) * root.shimmer_pos, self.y)
+                        size: (dp(90), self.height)
+                    StencilUse
+                    Color:
+                        rgba: list(app.palette["shimmer"][:3]) + [0.8 * root.shimmer_alpha]
+                    Rectangle:
+                        texture: self.texture
+                        size: self.texture_size
+                        pos: (int(self.center_x - self.texture_size[0] / 2.), int(self.center_y - self.texture_size[1] / 2.))
+                    StencilUnUse
+                    Rectangle:
+                        pos: (self.x - dp(90) + (self.width + dp(90)) * root.shimmer_pos, self.y)
+                        size: (dp(90), self.height)
+                    StencilPop
 
             BoxLayout:
                 id: progress_row
@@ -1103,13 +1131,10 @@
 
                 ProgressPill:
                     id: analysis_progress_pill
-                    # беру displayed_progress, а не analysis_progress напряму
-                    # його плавно анімує ф-ція в мейні (on_analysis_progress),
-                    # тому смужка перетікає між чекпоінтами, а не стрибає
+                    # беру displayed_progress (анімує on_analysis_progress у мейні)
                     progress: root.displayed_progress
                     height: dp(10)
-                    # в горизонтальному боксі діти з фіксованою висотою липнуть донизу,
-                    # тому центрую по вертикалі через center_y
+                    # центрую по вертикалі через center_y
                     pos_hint: {"center_y": 0.5}
 
                 SubtleLabel:
@@ -1125,7 +1150,7 @@
                     text_size: self.width, self.height
 
         BoxLayout:
-            # нижній ряд зі списком моментів і скріншотом, на нього ставлю підказку
+            # нижній ряд зі списком моментів і скріншотом
             id: report_area
             spacing: dp(10)
             orientation: "horizontal"
@@ -1170,7 +1195,7 @@
 
     Label:
         # порожній стан: пунктирна рамка на всю область звіту, поки звіту нема
-        # під час аналізу теж ховаю, там і так видно статус і смужку
+        # під час аналізу теж ховаю
         text: app.language and app.t("report_empty_hint")
         color: app.palette["text_muted"]
         font_size: "13sp"
@@ -1209,14 +1234,12 @@
 
 
 # =============================================================================
-# історія кадрів
+# історія аналізів
 # =============================================================================
 
 <SelectCheckboxIndicator@ButtonBehavior+Widget>:
     # візуальний індикатор вибору
-    # в HistoryRow він лежить всередині рядка, який і так тапається цілком
-    # а в шапці HistoryModal (кнопка "все") він окремий елемент,
-    # тому ButtonBehavior, щоб можна було тапнути по самому квадратику
+    # в рядках історії і в шапці (кнопка "все")
     is_selected: False
     size_hint: (None, None)
     size: (dp(26), dp(26))
@@ -1241,9 +1264,8 @@
             cap: "round"
             joint: "round"
 
-<HistoryThumb@Widget>:
-    # мініатюра кадру в історії, без картинки - заглушка
-    source: ""
+<HistoryThumb>:
+    # мініатюра кадру в історії: спершу м'яка заглушка, потім картинка з'являється (reveal)
     canvas.before:
         Color:
             rgba: app.palette["surface_alt"]
@@ -1252,7 +1274,7 @@
             size: self.size
             radius: [dp(10)]
         Color:
-            rgba: list(app.palette["text_muted"][:3]) + [0 if self.source else 0.6]
+            rgba: list(app.palette["text_muted"][:3]) + [0.45 * (1 - self.reveal)]
         Line:
             rounded_rectangle: [self.center_x - dp(13), self.center_y - dp(9), dp(26), dp(18), dp(4)]
             width: dp(1.3)
@@ -1262,7 +1284,7 @@
     Image:
         source: root.source
         fit_mode: "cover"
-        opacity: 1 if root.source else 0
+        opacity: root.reveal if root.source else 0
         pos: root.pos
         size: root.size
 
@@ -1293,11 +1315,16 @@
             x: self.scale
             y: self.scale
         Color:
-            rgba: app.palette["surface_alt"] if self.is_selected else app.palette["card"]
+            rgba: app.palette["surface_alt"] if self.is_selected else app.palette["history_card"]
         RoundedRectangle:
             pos: self.pos
             size: self.size
             radius: [dp(14)]
+        Color:
+            rgba: app.palette["history_card_border"]
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+            width: dp(1)
     canvas.after:
         PopMatrix
 
@@ -1370,11 +1397,16 @@
             x: self.scale
             y: self.scale
         Color:
-            rgba: app.palette["surface_alt"] if self.is_selected else app.palette["card"]
+            rgba: app.palette["surface_alt"] if self.is_selected else app.palette["history_card"]
         RoundedRectangle:
             pos: self.pos
             size: self.size
             radius: [dp(14)]
+        Color:
+            rgba: app.palette["history_card_border"]
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+            width: dp(1)
     canvas.after:
         PopMatrix
 
@@ -1458,8 +1490,8 @@
         BoxLayout:
             # одна шапка: Назад, заголовок, ("все" у режимі вибору), Видалити
             size_hint_y: None
-            height: dp(60)
-            padding: [dp(12), dp(10), dp(12), dp(6)]
+            height: dp(56)
+            padding: [dp(12), dp(6), dp(12), dp(6)]
             spacing: dp(8)
 
             GhostButton:
@@ -1528,9 +1560,15 @@
             orientation: "vertical"
             size_hint_y: None
             height: (session_prompt_label.height + session_info_label.height + dp(14)) if root.in_session else 0
-            opacity: 1 if root.in_session else 0
+            opacity: root.list_alpha if root.in_session else 0
             padding: [dp(16), 0, dp(16), dp(10)]
             spacing: dp(2)
+            canvas.before:
+                PushMatrix
+                Translate:
+                    x: root.list_shift
+            canvas.after:
+                PopMatrix
 
             RoundedLabel:
                 id: session_prompt_label
@@ -1560,7 +1598,15 @@
 
             FloatLayout:
                 # ліва колонка: сесії або кадри сесії
+                # list_shift і list_alpha - перехід у сесію і назад
                 size_hint_x: 0.42 if root.wide else 1
+                opacity: root.list_alpha
+                canvas.before:
+                    PushMatrix
+                    Translate:
+                        x: root.list_shift
+                canvas.after:
+                    PopMatrix
 
                 ScrollView:
                     id: history_scroll
@@ -1825,6 +1871,15 @@
 # маленькі вікна: підтвердження і пояснення типів аналізу
 # =============================================================================
 
+<SoftModal>:
+    # м'яке вікно: під час появи і закриття трохи зсунуте вниз (soft_offset)
+    canvas.before:
+        PushMatrix
+        Translate:
+            y: -self.soft_offset
+    canvas.after:
+        PopMatrix
+
 <ConfirmModal>:
     size_hint: (0.86, None)
     height: content.height
@@ -1849,7 +1904,7 @@
         RoundedLabel:
             text: root.message_text
             # message_color порожній = звичайний колір тексту,
-            # жовтий приходить з ConfirmModal(warning=True)
+            # жовтий для ConfirmModal(warning=True)
             color: root.message_color if root.message_color else app.palette["text"]
             font_size: "15sp"
             halign: "center"
@@ -1864,14 +1919,14 @@
             spacing: dp(10)
 
             GhostButton:
-                text: app.language and app.t("no")
+                # свій текст кнопки, якщо заданий
+                text: root.no_text or (app.language and app.t("no"))
                 bold: True
-                # вібрацію не ставлю, її вже дає animate_press з базового правила
                 on_release: root.dismiss()
 
             GhostButton:
-                text: app.language and app.t("yes")
-                # yes_color порожній = червона кнопка, жовта буде для warning=True
+                text: root.yes_text or (app.language and app.t("yes"))
+                # yes_color порожній = червона кнопка
                 accent_color: root.yes_color if root.yes_color else app.palette["danger"]
                 color: 1, 1, 1, 1
                 bold: True
@@ -1929,7 +1984,7 @@
 # =============================================================================
 
 <DetailSettingsModal>:
-    # висоту шторки підганяю під реальний контент
+    # висота шторки під контент
     size_hint: (None, None)
     width: min(Window.width, dp(600))
     height: sheet_content.height
@@ -1987,7 +2042,7 @@
 
         FloatLayout:
             # підписи рівнів стоять рівно під точками повзунка
-            # центр кожного підпису рахую від x і ширини повзунка з відступом під кружок
+            # центр підпису від x і ширини повзунка
             size_hint_y: None
             height: dp(42)
 
@@ -2038,8 +2093,7 @@
                 y: self.parent.y + dp(2)
 
         SubtleLabel:
-            # постійний підпис під замками, щоб було видно чому рівні закриті
-            # (плашка нижче виїжджає тільки після тапу)
+            # постійний підпис під замками
             text: app.language and app.t("detail_locked_caption")
             font_size: "11sp"
             halign: "right"
@@ -2050,7 +2104,7 @@
 
         BoxLayout:
             # плашка "недоступно на телефоні", виїжджає після тапу по заблокованому рівню
-            # висота і прозорість їдуть разом з note_reveal (0..1), щоб шторка росла плавно
+            # висота і прозорість від note_reveal (0..1)
             size_hint_y: None
             height: dp(78) * root.note_reveal
             opacity: root.note_reveal
@@ -2095,12 +2149,12 @@
 
 
 # =============================================================================
-# меню (шторка знизу), всі пункти як на десктопі
+# меню, всі пункти як на десктопі
 # =============================================================================
 
 <MenuModal>:
     # меню це панель зліва на всю висоту
-    # size_hint і pos_hint ставить main.py, а ширину тут: до 320dp, але не більше 85% екрана
+    # ширина до 320dp, не більше 85% екрана (size_hint і pos_hint у main.py)
     width: min(dp(320), Window.width * 0.85)
     background_color: 0, 0, 0, 0
 
@@ -2121,8 +2175,9 @@
             height: app.safe_top
 
         RelativeLayout:
+            # кнопка 40dp по центру, зверху ~10dp
             size_hint_y: None
-            height: dp(64)
+            height: dp(60)
 
             RoundedLabel:
                 text: app.language and app.t("menu_title")
@@ -2209,6 +2264,12 @@
                     on_release: root.open_history()
 
                 MenuItemButton:
+                    text: app.language and app.t("menu_tutorial")
+                    size_hint_y: None
+                    height: dp(50)
+                    on_release: root.open_tutorial()
+
+                MenuItemButton:
                     text: app.language and app.t("menu_about")
                     size_hint_y: None
                     height: dp(50)
@@ -2230,8 +2291,7 @@
                     text_size: self.width, None
 
                 BoxLayout:
-                    # тип ключа (безкоштовний чи платний) має сенс тільки для власного ключа,
-                    # для вбудованого він завжди безкоштовний, тому блок схований
+                    # тип ключа тільки для власного ключа
                     orientation: "vertical"
                     size_hint_y: None
                     height: dp(70) if app.using_custom_key else 0
@@ -2316,9 +2376,7 @@
 
                 GhostButton:
                     text: app.language and app.t("menu_delete_all")
-                    # колір пишу через тернарник з палітрою, щоб він перевиконувався
-                    # разом з базовим правилом при зміні теми
-                    # інакше текст сіріє в момент перемикання теми, не забути
+                    # колір через тернарник з палітрою *щоб не забути*
                     color: (1, 1, 1, 1) if True else app.palette["text_muted"]
                     bold: True
                     accent_color: app.palette["danger"]
