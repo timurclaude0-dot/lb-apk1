@@ -42,6 +42,8 @@ DEFAULTS = {
     "tutorial_shown": False,
     # підказку про вимкнені сповіщення показую один раз
     "notify_hint_shown": False,
+    # перемикач анімацій у меню
+    "animations": True,
 }
 
 

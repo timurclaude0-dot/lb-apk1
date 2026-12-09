@@ -282,8 +282,10 @@ public class FrameGrabber {
     public boolean grabNear(long targetUs, int maxForward, long halfFrameUs) {
         seekTo(targetUs);
         int decoded = 0;
+        long lastPts = -1;
         while (nextFrame()) {
             decoded++;
+            lastPts = framePtsUs;
             if (framePtsUs + halfFrameUs >= targetUs) {
                 return true;
             }
@@ -292,6 +294,15 @@ public class FrameGrabber {
             }
             if (outputDone) {
                 return true;
+            }
+        }
+        // відео скінчилось раніше за потрібний час - ще раз декодую до останнього кадру
+        if (lastPts >= 0) {
+            seekTo(lastPts);
+            while (nextFrame()) {
+                if (framePtsUs >= lastPts) {
+                    return true;
+                }
             }
         }
         return false;

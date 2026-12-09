@@ -1012,9 +1012,16 @@
                         pos: self.pos
                         size: self.size
                         radius: [dp(12)]
+                    # синя рамка, коли в полі курсор (prompt_focus від 0 до 1)
+                    Color:
+                        rgba: list(app.palette["accent"][:3]) + [root.prompt_focus]
+                    Line:
+                        width: dp(1.3)
+                        rounded_rectangle: (self.x + dp(1), self.y + dp(1), self.width - dp(2), self.height - dp(2), dp(11))
 
                 TextInput:
                     id: prompt_input
+                    on_focus: root.on_prompt_focus_change(self.focus)
                     # сіра підказка з прикладом
                     hint_text: app.language and app.t("prompt_hint")
                     hint_text_color: app.palette["text_muted"]
@@ -2344,6 +2351,32 @@
                         pos_hint: {"center_y": 0.5}
                         active: app.vibration_enabled
                         on_active: app.toggle_vibration(self.active)
+
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(34)
+
+                    SubtleLabel:
+                        text: app.language and app.t("menu_animations")
+                        font_size: "14sp"
+                        halign: "left"
+                        valign: "middle"
+                        text_size: self.size
+
+                    ToggleSwitch:
+                        pos_hint: {"center_y": 0.5}
+                        active: app.animations_enabled
+                        on_active: app.toggle_animations(self.active)
+
+                # анімації вимкнені в андроїді - перемикач нічого не змінить
+                SubtleLabel:
+                    text: (app.language and app.t("menu_animations_system_off")) if not app.animations_system_on else ""
+                    font_size: "12sp"
+                    halign: "left"
+                    text_size: self.width, None
+                    size_hint_y: None
+                    height: 0 if app.animations_system_on else dp(18)
+                    opacity: 0 if app.animations_system_on else 1
 
                 BoxLayout:
                     orientation: "vertical"

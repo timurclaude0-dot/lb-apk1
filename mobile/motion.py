@@ -1,11 +1,13 @@
 # motion.py, мобільна версія
 # чи можна анімувати: якщо в андроїді анімації вимкнені, тут теж вимикаю
+# ще є перемикач у меню застосунку, анімації є тільки коли увімкнено і там, і там
 # install() робить усі Animation миттєвими, коли анімації вимкнені
 
 from kivy.animation import Animation
 from kivy.utils import platform
 
-STATE = {"on": True}
+# system - налаштування андроїда, user - перемикач у меню, on - обидва разом
+STATE = {"on": True, "system": True, "user": True}
 
 _kivy_animation_init = Animation.__init__
 
@@ -31,9 +33,26 @@ def read_system_setting():
         return True
 
 
+def _update():
+    STATE["on"] = STATE["system"] and STATE["user"]
+
+
 def refresh():
-    STATE["on"] = read_system_setting()
+    # перечитую налаштування андроїда
+    STATE["system"] = read_system_setting()
+    _update()
     return STATE["on"]
+
+
+def set_user(enabled):
+    # перемикач анімацій з меню
+    STATE["user"] = bool(enabled)
+    _update()
+    return STATE["on"]
+
+
+def system_on():
+    return STATE["system"]
 
 
 def _animation_init(self, **kwargs):

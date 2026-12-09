@@ -339,10 +339,14 @@ def open_notification_settings():
         activity = PythonActivity.mActivity
         package = activity.getPackageName()
         sdk = autoclass("android.os.Build$VERSION").SDK_INT
+        # канал результату залежить від вібрації в налаштуваннях
+        app = App.get_running_app()
+        vibration_on = bool(app.vibration_enabled) if app is not None else True
         if sdk >= 26:
-            if analysis_service.result_channel_blocked():
+            if analysis_service.result_channel_blocked(vibration_on):
                 intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                intent.putExtra(Settings.EXTRA_CHANNEL_ID, analysis_service.RESULT_CHANNEL_ID)
+                intent.putExtra(Settings.EXTRA_CHANNEL_ID,
+                                analysis_service.result_channel_id(vibration_on))
             else:
                 intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             intent.putExtra(Settings.EXTRA_APP_PACKAGE, package)
@@ -2576,6 +2580,8 @@ class MainScreen(Screen):
 
     # 0..1, наскільки видно галочку біля імені файлу (плавно їде при зміні відео)
     check_reveal = NumericProperty(0)
+    # 0..1, наскільки видно синю рамку поля запиту (коли в ньому курсор)
+    prompt_focus = NumericProperty(0)
 
     # тру коли в статусі підказка (її малюю жовтим)
     status_is_warning = BooleanProperty(False)
@@ -3001,6 +3007,12 @@ class MainScreen(Screen):
             return ""
         return substring[:room]
 
+    def on_prompt_focus_change(self, focused):
+        # рамка поля запиту плавно світиться, коли в полі курсор, і гасне, коли нема
+        Animation.cancel_all(self, "prompt_focus")
+        target = 1.0 if focused else 0.0
+        Animation(prompt_focus=target, duration=0.2, t="out_cubic").start(self)
+
     def update_word_count(self, text):
         app = App.get_running_app()
         count = len(text)
@@ -3209,7 +3221,7 @@ class MainScreen(Screen):
         if settings.get("notify_hint_shown"):
             return
         app = App.get_running_app()
-        if not analysis_service.notifications_blocked(app.loc.language):
+        if not analysis_service.notifications_blocked(app.loc.language, bool(app.vibration_enabled)):
             return
         settings_store.save_settings({"notify_hint_shown": True})
         ConfirmModal(
@@ -3516,6 +3528,9 @@ class LookBackApp(App):
     # сила вібрації (амплітуда 0..1)
     vibration_strength = NumericProperty(0.6)
     vibration_enabled = BooleanProperty(True)
+    # перемикач анімацій у меню і чи увімкнені анімації в андроїді
+    animations_enabled = BooleanProperty(True)
+    animations_system_on = BooleanProperty(True)
     # тип ейпіай ключа: "free" або "paid" (від нього кількість потоків запитів)
     # має значення тільки для власного ключа
     api_tier = StringProperty("free")
@@ -3558,6 +3573,9 @@ class LookBackApp(App):
         self.theme_name = settings["theme"]
         self.vibration_strength = settings.get("vibration", 0.6)
         self.vibration_enabled = settings.get("vibration_enabled", True)
+        self.animations_enabled = bool(settings.get("animations", True))
+        motion.set_user(self.animations_enabled)
+        self.animations_system_on = motion.system_on()
         self.api_tier = load_api_tier(self.user_data_dir)
         self.using_custom_key = config.is_using_custom_key()
         self.palette = theme.resolve(self.theme_name)
@@ -3658,6 +3676,8 @@ class LookBackApp(App):
         self.api_tier = "free"
         self.vibration_strength = 0.6
         self.vibration_enabled = True
+        self.animations_enabled = True
+        motion.set_user(True)
         self.theme_name = "auto"
         self.palette = theme.resolve("auto")
         Window.clearcolor = self.palette["bg"]
@@ -3703,6 +3723,25 @@ class LookBackApp(App):
         self.vibration_strength = value
         self._persist_settings()
 
+    def toggle_animations(self, enabled):
+        # перемикач анімацій у меню
+        if bool(enabled) == self.animations_enabled:
+            return
+        self.animations_enabled = bool(enabled)
+        motion.set_user(self.animations_enabled)
+        self._persist_settings()
+        self._restart_loops()
+
+    def _restart_loops(self):
+        # блик і смужку завантаження запускаю заново під новий стан анімацій
+        if self.root is None:
+            return
+        main_screen = self.root.get_screen("main")
+        if main_screen.is_running:
+            main_screen._start_shimmer()
+        if main_screen.video_loading and main_screen.load_unknown:
+            main_screen._start_load_bar(True)
+
     def _persist_settings(self):
         # ф-ція збереження налаштувань, не забути її
         # зберігаю тему, мову, силу вібрації і вібрацію вкл/викл
@@ -3712,6 +3751,7 @@ class LookBackApp(App):
             "language": self.language if self.language_manual else None,
             "vibration": self.vibration_strength,
             "vibration_enabled": self.vibration_enabled,
+            "animations": self.animations_enabled,
         })
 
     def t(self, key, **kwargs):
@@ -3753,7 +3793,11 @@ class LookBackApp(App):
     def on_resume(self):
         # знову ставлю іконки статус-бару і читаю, чи увімкнені анімації
         self.apply_status_bar()
+        was_on = motion.is_on()
         motion.refresh()
+        self.animations_system_on = motion.system_on()
+        if motion.is_on() != was_on:
+            self._restart_loops()
         return True
 
     def start_tutorial(self, force=False, attempt=0):

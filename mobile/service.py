@@ -103,6 +103,7 @@ TEXTS = {
         "reason_unknown": "Сталася помилка",
         "channel_progress": "Хід аналізу",
         "channel_result": "Результат аналізу",
+        "channel_result_quiet": "Результат аналізу (без вібрації)",
         "service_died": "Фоновий аналіз несподівано зупинився.",
         "timeout": "Android зупинив фонову роботу за часом.",
         "resume_question": "Аналіз перервано. Продовжити з місця зупинки?",
@@ -129,6 +130,7 @@ TEXTS = {
         "reason_unknown": "Something went wrong",
         "channel_progress": "Analysis progress",
         "channel_result": "Analysis result",
+        "channel_result_quiet": "Analysis result (no vibration)",
         "service_died": "Background analysis stopped unexpectedly.",
         "timeout": "Android stopped the background work because of its time limit.",
         "resume_question": "The analysis was interrupted. Continue from where it stopped?",
@@ -549,6 +551,8 @@ def _start_log(job_dir):
 PROGRESS_CHANNEL_ID = "lookback_progress"
 # канал результату з високою важливістю, старий айді не брати
 RESULT_CHANNEL_ID = "lookback_result_v2"
+# канал результату без вібрації, коли вібрацію вимкнено в застосунку
+QUIET_RESULT_CHANNEL_ID = "lookback_result_quiet"
 # старі канали, які видаляю
 OLD_CHANNEL_IDS = ["lookback_result"]
 # те саме айді, що й у форграунд-сповіщення п4а
@@ -570,6 +574,13 @@ def _notification_manager(ctx):
 def _sdk():
     from jnius import autoclass
     return autoclass("android.os.Build$VERSION").SDK_INT
+
+
+def result_channel_id(vibration_on=True):
+    # канал результату з вібрацією або без
+    if vibration_on:
+        return RESULT_CHANNEL_ID
+    return QUIET_RESULT_CHANNEL_ID
 
 
 def make_channels(ctx, language):
@@ -602,6 +613,15 @@ def make_channels(ctx, language):
     result.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE)
     nm.createNotificationChannel(result)
 
+    # результат без вібрації: спливає і зі звуком
+    quiet = NotificationChannel(
+        QUIET_RESULT_CHANNEL_ID, JString(ui_text("channel_result_quiet", language)),
+        NotificationManager.IMPORTANCE_HIGH)
+    quiet.enableVibration(False)
+    quiet.setShowBadge(True)
+    quiet.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE)
+    nm.createNotificationChannel(quiet)
+
     # старий канал результату більше не потрібен
     for old_id in OLD_CHANNEL_IDS:
         try:
@@ -615,7 +635,7 @@ def _app_context():
     return autoclass("org.kivy.android.PythonActivity").mActivity
 
 
-def notifications_blocked(language):
+def notifications_blocked(language, vibration_on=True):
     # тру, якщо сповіщення LookBack або канал результату вимкнені (для main.py)
     if not RUNS_IN_SERVICE:
         return False
@@ -625,12 +645,12 @@ def notifications_blocked(language):
         nm = _notification_manager(ctx)
         if not nm.areNotificationsEnabled():
             return True
-        return result_channel_blocked()
+        return result_channel_blocked(vibration_on)
     except Exception:
         return False
 
 
-def result_channel_blocked():
+def result_channel_blocked(vibration_on=True):
     # тру, якщо вимкнений канал результату
     if not RUNS_IN_SERVICE:
         return False
@@ -638,7 +658,7 @@ def result_channel_blocked():
         if _sdk() < 26:
             return False
         nm = _notification_manager(_app_context())
-        channel = nm.getNotificationChannel(RESULT_CHANNEL_ID)
+        channel = nm.getNotificationChannel(result_channel_id(vibration_on))
         # 0 = IMPORTANCE_NONE, канал вимкнений
         return channel is not None and channel.getImportance() == 0
     except Exception:
@@ -656,8 +676,11 @@ def cancel_result_notification():
 
 
 class Notifier:
-    def __init__(self, language):
+    def __init__(self, language, vibration=None):
         self.language = language
+        # вібрація з job.json, як у налаштуваннях застосунку
+        vibration = vibration or {}
+        self.vibration_on = bool(vibration.get("enabled", True))
         self.ok = False
         self.finished = False
         self.lock = threading.Lock()
@@ -761,13 +784,14 @@ class Notifier:
             # сповіщення вимкнені - нічого не покажеться
             if not self.nm.areNotificationsEnabled():
                 return False
+            channel_id = result_channel_id(self.vibration_on)
             if self.sdk >= 26:
-                channel = self.nm.getNotificationChannel(RESULT_CHANNEL_ID)
+                channel = self.nm.getNotificationChannel(channel_id)
                 if channel is not None and channel.getImportance() == 0:
                     return False
             Notification = self.autoclass("android.app.Notification")
             System = self.autoclass("java.lang.System")
-            builder = self._make_builder(RESULT_CHANNEL_ID, title, text)
+            builder = self._make_builder(channel_id, title, text)
             builder.setAutoCancel(True)
             builder.setCategory(Notification.CATEGORY_STATUS)
             builder.setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -776,7 +800,10 @@ class Notifier:
             if self.sdk < 26:
                 # андроїд нижче 8: важливість через пріоритет
                 builder.setPriority(Notification.PRIORITY_HIGH)
-                builder.setDefaults(Notification.DEFAULT_ALL)
+                if self.vibration_on:
+                    builder.setDefaults(Notification.DEFAULT_ALL)
+                else:
+                    builder.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_LIGHTS)
             self.nm.notify(RESULT_NOTIFICATION_ID, builder.build())
             log("result notification posted")
             return True
@@ -900,8 +927,10 @@ class JobRunner:
         self.screenshots_dir = job.get("screenshots_dir")
         self.status = StatusWriter(job_dir, job)
         self.control = Control(job_dir)
-        self.notifier = Notifier(self.language)
+        self.notifier = Notifier(self.language, job.get("vibration"))
         self.stop_watch = threading.Event()
+        # сповіщення і фінальний статус пишу тільки один потік за раз
+        self.finish_lock = threading.Lock()
         self.history_store = None
         self.session_id = None
         self.session_saved = False
@@ -956,9 +985,10 @@ class JobRunner:
 
     def _finish_stopped(self, state, error):
         # помилка або таймаут: "Аналіз зупинено" і причина
-        notified = self._notify_end("stopped_title", self._reason_key(error))
-        if self.status.finish(state, error=error, notified=notified):
-            log("%s: %s" % (state, error.get("message")))
+        with self.finish_lock:
+            notified = self._notify_end("stopped_title", self._reason_key(error))
+            if self.status.finish(state, error=error, notified=notified):
+                log("%s: %s" % (state, error.get("message")))
 
     # --- сесія історії ---
 
@@ -1036,12 +1066,13 @@ class JobRunner:
         title_key = "done_title"
         if partial:
             title_key = "done_partial_title"
-        if count > 0:
-            notified = self._notify_end(title_key, "done_text", count=count)
-        else:
-            notified = self._notify_end(title_key, "done_nothing_text")
-        if not self.status.finish(STATE_DONE, progress=100.0, count=count, notified=notified):
-            return
+        with self.finish_lock:
+            if count > 0:
+                notified = self._notify_end(title_key, "done_text", count=count)
+            else:
+                notified = self._notify_end(title_key, "done_nothing_text")
+            if not self.status.finish(STATE_DONE, progress=100.0, count=count, notified=notified):
+                return
         log("done, %d results, notified %s" % (count, notified))
 
     def handle_output(self, output):

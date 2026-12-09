@@ -10,8 +10,8 @@
 # =============================================================================
 
 # localization.py
-# проста локалізація без сторонніх бібліотек, просто словник рядків
-# дві мови: українська (за замовчуванням) і англійська, російську прибрав
+# проста локалізація, словник рядків
+# дві мови: українська (за замовчуванням) і англійська
 #
 # як користуватись:
 #   loc = Localization("ua")
@@ -167,6 +167,8 @@ TEXTS = {
         "tier_paid": "Платний",
         "menu_vibration": "Вібрація",
         "menu_vibration_strength": "Сила вібрації",
+        "menu_animations": "Анімації",
+        "menu_animations_system_off": "Вимкнені в налаштуваннях Android",
         "menu_delete_all": "Видалити всі дані",
         "menu_exit": "Вихід",
         "use_builtin_key_confirm": (
@@ -368,6 +370,8 @@ TEXTS = {
         "tier_paid": "Paid",
         "menu_vibration": "Vibration",
         "menu_vibration_strength": "Vibration strength",
+        "menu_animations": "Animations",
+        "menu_animations_system_off": "Turned off in Android settings",
         "menu_delete_all": "Delete all data",
         "menu_exit": "Exit",
         "use_builtin_key_confirm": (
@@ -464,7 +468,7 @@ def detect_system_language():
         except Exception:
             language_code = ""
 
-    # андроїд віддає "uk", пайтон на компі "uk_UA", тому дивлюсь на початок
+    # андроїд дає "uk", пайтон на компі "uk_UA", дивлюсь на початок
     if str(language_code).lower().startswith("uk"):
         return LANG_UA
     return LANG_EN
@@ -483,7 +487,7 @@ class Localization:
     def t(self, key, **kwargs):
         # беру переклад за ключем, ф-ція така, не забути її
         # якщо є підстановка ({count} і т.д.), іде через format()
-        # якщо ключа нема в словнику - повертаю сам ключ, щоб інтерфейс не падав
+        # ключа нема - повертаю сам ключ
         text = TEXTS[self.language].get(key, key)
         if kwargs:
             return text.format(**kwargs)
